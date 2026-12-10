@@ -1521,6 +1521,394 @@ currentTrack.addEventListener("error", () => {
   );
 });
 
+/* 20. JAM: ESCUCHAR MÚSICA SINCRONIZADA ENTRE LOS DOS */
+
+(function installMusicJam() {
+  const JAM_COLLECTION = "musicJams";
+  const JAM_ROOM_ID = "rolitas-privado";
+  const playerCard = $(".player-card");
+  const firebase = () => window.rolitasFirebase;
+
+  if (!playerCard || document.getElementById("rolitas-jam-panel")) return;
+
+  let jamUser = firebase()?.auth?.currentUser || null;
+  let jamActive = false;
+  let jamApplyingRemote = false;
+  let stopJamListener = null;
+  let stopRoomMonitor = null;
+  let jamSyncTimer = null;
+  let lastRemoteUpdate = "";
+
+  const style = document.createElement("style");
+  style.id = "rolitas-jam-styles";
+  style.textContent = `
+    #rolitas-jam-panel{display:flex;align-items:center;gap:10px;margin:12px 0 2px;padding:10px 2px 2px;border-top:1px solid rgba(255,255,255,.09);color:inherit;min-width:0}
+    #rolitas-jam-panel .jam-icon{width:32px;height:32px;flex:0 0 32px;display:grid;place-items:center;border:1px solid rgba(225,155,207,.18);border-radius:11px;background:rgba(210,125,183,.10);color:#e9add3;font-size:13px}
+    #rolitas-jam-panel .jam-copy{min-width:0;flex:1;display:grid;gap:3px}
+    #rolitas-jam-panel .jam-title{display:flex;align-items:center;gap:6px;color:inherit;font-size:11px;font-weight:750;line-height:1.2}
+    #rolitas-jam-panel .jam-status{overflow:hidden;color:rgba(220,207,224,.68);font-size:9px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}
+    #rolitas-jam-panel .jam-live{display:inline-flex;align-items:center;gap:4px;color:#91d9b0;font-size:8px;font-weight:800;letter-spacing:.45px}
+    #rolitas-jam-panel .jam-live::before{content:"";width:5px;height:5px;border-radius:50%;background:#6bd59a;box-shadow:0 0 7px #6bd59a}
+    #rolitas-jam-panel .jam-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+    #rolitas-jam-panel button{min-height:32px;padding:7px 11px;border:1px solid rgba(255,255,255,.13);border-radius:10px;color:#fff;background:linear-gradient(135deg,#cf79b4,#9862b4);font:700 9px/1.2 system-ui,sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 3px 10px rgba(120,55,110,.13)}
+    #rolitas-jam-panel button.secondary{background:rgba(255,255,255,.06);color:rgba(255,255,255,.82);box-shadow:none}
+    #rolitas-jam-panel button:disabled{opacity:.5;cursor:wait}
+    #rolitas-jam-panel[hidden],#rolitas-jam-panel [hidden]{display:none!important}
+    @media(max-width:360px){#rolitas-jam-panel{gap:7px}#rolitas-jam-panel button{padding:7px 8px;font-size:8px}}
+  `;
+  document.head.appendChild(style);
+
+  const panel = document.createElement("section");
+  panel.id = "rolitas-jam-panel";
+  panel.setAttribute("aria-label", "Escuchar música juntos");
+  panel.innerHTML = `
+    <span class="jam-icon" aria-hidden="true"><i class="fa-solid fa-headphones"></i></span>
+    <span class="jam-copy">
+      <span class="jam-title">Escuchar juntos <span class="jam-live" id="rolitas-jam-live" hidden>EN VIVO</span></span>
+      <span class="jam-status" id="rolitas-jam-status" role="status" aria-live="polite">Una sala privada para escuchar al mismo tiempo.</span>
+    </span>
+    <span class="jam-actions">
+      <button type="button" id="rolitas-jam-start">Iniciar / unirme</button>
+      <button type="button" id="rolitas-jam-leave" class="secondary" hidden>Salir</button>
+    </span>`;
+  playerCard.appendChild(panel);
+
+  const status = panel.querySelector("#rolitas-jam-status");
+  const startButton = panel.querySelector("#rolitas-jam-start");
+  const leaveButton = panel.querySelector("#rolitas-jam-leave");
+  const liveIndicator = panel.querySelector("#rolitas-jam-live");
+
+  function startPositionSync() {
+    if (jamSyncTimer) clearInterval(jamSyncTimer);
+    jamSyncTimer = setInterval(() => {
+      if (jamActive && !currentTrack.paused) publishJamState();
+    }, 15000);
+  }
+
+  function setJamUi(active, message) {
+    jamActive = active;
+    liveIndicator.hidden = !active;
+    leaveButton.hidden = !active;
+    startButton.hidden = active;
+    if (message) status.textContent = message;
+    if (active) startPositionSync();
+    else if (jamSyncTimer) {
+      clearInterval(jamSyncTimer);
+      jamSyncTimer = null;
+    }
+  }
+
+  function getRoomRef() {
+    const fb = firebase();
+    if (!fb?.db || typeof fb.doc !== "function") {
+      throw new Error("La conexión con Firebase no está disponible.");
+    }
+    return fb.doc(fb.db, JAM_COLLECTION, JAM_ROOM_ID);
+  }
+
+  // Observa la sala incluso antes de que este usuario se una.
+  // Así la otra persona ve que hay un Jam disponible y puede entrar.
+  function startRoomMonitor() {
+    const fb = firebase();
+    if (!jamUser || !fb?.onSnapshot) return;
+    if (stopRoomMonitor) stopRoomMonitor();
+
+    try {
+      stopRoomMonitor = fb.onSnapshot(getRoomRef(), snapshot => {
+        if (jamActive) return;
+
+        if (!snapshot.exists() || snapshot.data()?.active === false) {
+          liveIndicator.hidden = true;
+          startButton.hidden = false;
+          startButton.textContent = "Iniciar Jam";
+          status.textContent = "Una sala privada para escuchar al mismo tiempo.";
+          return;
+        }
+
+        const room = snapshot.data();
+        const isOwner = room.ownerUid === jamUser.uid;
+        liveIndicator.hidden = false;
+        startButton.hidden = false;
+        startButton.textContent = isOwner ? "VOLVER AL JAM" : "UNIRSE AL JAM";
+        status.textContent = isOwner
+          ? `Tu Jam está disponible · ${musicList[room.trackIndex]?.name || "Música"}`
+          : `La otra persona está escuchando ahora · ${musicList[room.trackIndex]?.name || "Música"}`;
+      }, error => {
+        console.warn("Jam: no se pudo observar la sala disponible.", error);
+      });
+    } catch (error) {
+      console.warn("Jam: no se pudo iniciar el monitor de sala.", error);
+    }
+  }
+
+  function getCurrentJamState() {
+    const fb = firebase();
+    return {
+      trackIndex,
+      isPlaying: !currentTrack.paused,
+      position: Number.isFinite(currentTrack.currentTime) ? currentTrack.currentTime : 0,
+      updatedBy: jamUser?.uid || "",
+      updatedAt: fb.serverTimestamp()
+    };
+  }
+
+  async function publishJamState() {
+    if (!jamActive || jamApplyingRemote || !jamUser) return;
+    const fb = firebase();
+    if (!fb?.updateDoc) return;
+    try {
+      await fb.updateDoc(getRoomRef(), getCurrentJamState());
+    } catch (error) {
+      console.warn("Jam: no se pudo sincronizar el reproductor.", error);
+      status.textContent = "No se pudo sincronizar. Comprueba la conexión.";
+    }
+  }
+
+  function getElapsedSeconds(data) {
+    const updatedAtMs = data.updatedAt?.toMillis?.();
+    if (!Number.isFinite(updatedAtMs)) return 0;
+    return data.isPlaying ? Math.max(0, (Date.now() - updatedAtMs) / 1000) : 0;
+  }
+
+  async function applyRemoteState(data, updateId) {
+    if (!data || !jamUser || data.updatedBy === jamUser.uid || updateId === lastRemoteUpdate) return;
+    if (!Number.isInteger(data.trackIndex) || data.trackIndex < 0 || data.trackIndex >= musicList.length) return;
+
+    lastRemoteUpdate = updateId;
+    const targetIndex = data.trackIndex;
+    const targetPosition = Math.max(0, Number(data.position) || 0) + getElapsedSeconds(data);
+    jamApplyingRemote = true;
+    try {
+      if (trackIndex !== targetIndex) loadTrack(targetIndex);
+
+      if (currentTrack.readyState < 1) {
+        await new Promise(resolve => {
+          const done = () => resolve();
+          currentTrack.addEventListener("loadedmetadata", done, { once: true });
+          currentTrack.addEventListener("error", done, { once: true });
+          if (currentTrack.readyState >= 1) done();
+        });
+      }
+
+      if (Number.isFinite(currentTrack.duration) && currentTrack.duration > 0) {
+        const safePosition = Math.min(targetPosition, Math.max(0, currentTrack.duration - 0.25));
+        if (Math.abs(currentTrack.currentTime - safePosition) > 1.8) currentTrack.currentTime = safePosition;
+      }
+
+      if (data.isPlaying) {
+        try {
+          await currentTrack.play();
+        } catch (error) {
+          status.textContent = "Toca reproducir para habilitar el audio sincronizado.";
+        }
+      } else {
+        currentTrack.pause();
+      }
+
+      isPlaying = !currentTrack.paused;
+      updateProgress();
+      updatePlayButton();
+      updateMediaSession(musicList[trackIndex]);
+      updateMediaPlaybackState();
+      if (data.isPlaying && currentTrack.paused) return;
+      status.textContent = `En Jam · ${musicList[trackIndex].name}`;
+    } finally {
+      jamApplyingRemote = false;
+    }
+  }
+
+  function subscribeToJam() {
+    const fb = firebase();
+    if (!fb?.onSnapshot) throw new Error("Firebase no tiene disponible la sincronización en tiempo real.");
+    if (stopJamListener) stopJamListener();
+
+    stopJamListener = fb.onSnapshot(getRoomRef(), snapshot => {
+      if (!snapshot.exists()) {
+        setJamUi(false, "La sala aún no existe. Inicia un Jam.");
+        return;
+      }
+      const data = snapshot.data();
+      if (data.active === false) {
+        setJamUi(false, "La sesión terminó.");
+        stopJamListener?.();
+        stopJamListener = null;
+        return;
+      }
+      setJamUi(true, `Escuchando · ${musicList[data.trackIndex]?.name || "Preparando música"}`);
+      const updateId = `${data.updatedBy || ""}:${data.updatedAt?.toMillis?.() || data.position}:${data.trackIndex}:${data.isPlaying}`;
+      applyRemoteState(data, updateId);
+    }, error => {
+      console.error("Jam: error escuchando la sala.", error);
+      setJamUi(false, "No se pudo conectar. Comprueba las reglas de Firestore.");
+    });
+  }
+
+  async function sendJamChatInvitation(fb) {
+    if (!jamUser || typeof fb?.collection !== "function" ||
+        typeof fb?.addDoc !== "function" || typeof fb?.serverTimestamp !== "function") {
+      throw new Error("No está disponible el envío de invitaciones al chat.");
+    }
+
+    const senderName = String(
+      jamUser.displayName || jamUser.email?.split("@")[0] || "Tu persona"
+    ).slice(0, 60);
+
+    const messagesRef = fb.collection(
+      fb.db,
+      "chats",
+      "rolitas-privado",
+      "messages"
+    );
+
+    await fb.addDoc(messagesRef, {
+      text: "🎧 Te invité a escuchar música conmigo en Nuestras Rolitas.",
+      senderUid: jamUser.uid,
+      senderName,
+      createdAt: fb.serverTimestamp(),
+      jamInvite: {
+        roomId: JAM_ROOM_ID,
+        type: "music"
+      }
+    });
+  }
+
+  async function startOrJoinJam() {
+    const fb = firebase();
+    jamUser = fb?.auth?.currentUser || jamUser;
+    if (!jamUser || !fb?.db || !fb?.getDoc || !fb?.setDoc || !fb?.serverTimestamp) {
+      status.textContent = "No se pudo detectar tu sesión de Firebase. Recarga la página e inténtalo otra vez.";
+      return;
+    }
+
+    startButton.disabled = true;
+    if (stopRoomMonitor) {
+      stopRoomMonitor();
+      stopRoomMonitor = null;
+    }
+    status.textContent = "Conectando con la sala…";
+    try {
+      const roomRef = getRoomRef();
+      const existing = await fb.getDoc(roomRef);
+      const roomData = existing.exists() ? existing.data() : null;
+      const isNewRoom = !roomData || roomData.active === false;
+      const inviteStorageKey = `rolitas_jam_invite_sent_${JAM_ROOM_ID}_${jamUser.uid}`;
+      let invitationNeeded = isNewRoom;
+
+      if (isNewRoom) {
+        await fb.setDoc(roomRef, {
+          active: true,
+          ownerUid: jamUser.uid,
+          createdAt: fb.serverTimestamp(),
+          ...getCurrentJamState()
+        });
+      } else if (roomData.ownerUid === jamUser.uid) {
+        // Permite enviar la invitación de una sala que ya estaba creada
+        // antes de instalar esta mejora, sin duplicarla en cada reconexión.
+        try {
+          invitationNeeded = localStorage.getItem(inviteStorageKey) !== "1";
+        } catch (_) {
+          invitationNeeded = true;
+        }
+      }
+
+      if (invitationNeeded) {
+        try {
+          await sendJamChatInvitation(fb);
+          try { localStorage.setItem(inviteStorageKey, "1"); } catch (_) {}
+          status.textContent = "Jam creado · invitación enviada al chat";
+        } catch (inviteError) {
+          console.error("Jam: la sala se creó, pero no se pudo enviar la invitación.", inviteError);
+          status.textContent = "Jam creado, pero no se pudo enviar la invitación al chat.";
+        }
+      }
+
+      lastRemoteUpdate = "";
+      subscribeToJam();
+      if (!isNewRoom) {
+        setJamUi(true, "Te uniste al Jam · escuchando con la otra persona");
+      } else {
+        setJamUi(true, "Jam iniciado · esperando a la otra persona");
+      }
+    } catch (error) {
+      console.error("Jam: no se pudo iniciar o unir a la sala.", error);
+      status.textContent = error?.code === "permission-denied"
+        ? "Firebase rechazó el acceso. Revisa las reglas de musicJams."
+        : "No se pudo iniciar la sala. Comprueba tu conexión.";
+    } finally {
+      startButton.disabled = false;
+    }
+  }
+
+  function leaveJam() {
+    if (stopJamListener) stopJamListener();
+    stopJamListener = null;
+    if (jamSyncTimer) clearInterval(jamSyncTimer);
+    jamSyncTimer = null;
+    setJamUi(false, "Jam desconectado · tu música sigue normalmente.");
+    lastRemoteUpdate = "";
+    startRoomMonitor();
+  }
+
+  startButton.addEventListener("click", startOrJoinJam);
+  leaveButton.addEventListener("click", leaveJam);
+
+  // El botón UNIRSE de la tarjeta del chat abre Música y conecta al Jam.
+  window.addEventListener("rolitas:join-jam", () => {
+    if (jamActive) {
+      status.textContent = "Ya estás escuchando con la otra persona.";
+      return;
+    }
+
+    window.openRolitasApp?.("music");
+    requestAnimationFrame(() => {
+      startOrJoinJam();
+    });
+  });
+
+  const originalLoadTrack = loadTrack;
+  loadTrack = function(index) {
+    originalLoadTrack(index);
+    if (jamActive && !jamApplyingRemote) publishJamState();
+  };
+
+  const originalPlayTrack = playTrack;
+  playTrack = async function() {
+    await originalPlayTrack();
+    if (jamActive && !jamApplyingRemote) publishJamState();
+  };
+
+  const originalPauseTrack = pauseTrack;
+  pauseTrack = function() {
+    originalPauseTrack();
+    if (jamActive && !jamApplyingRemote) publishJamState();
+  };
+
+  seekSlider?.addEventListener("change", () => {
+    if (jamActive && !jamApplyingRemote) publishJamState();
+  });
+
+  window.addEventListener("rolitas:auth-state", event => {
+    jamUser = event.detail?.user || null;
+    if (!jamUser) {
+      if (stopRoomMonitor) stopRoomMonitor();
+      stopRoomMonitor = null;
+      leaveJam();
+    } else if (!jamActive) {
+      status.textContent = "Buscando si hay un Jam activo…";
+      startRoomMonitor();
+    }
+  });
+
+  if (firebase()?.auth?.currentUser) {
+    jamUser = firebase().auth.currentUser;
+    status.textContent = "Buscando si hay un Jam activo…";
+    startRoomMonitor();
+  }
+
+  console.log("Nuestras rolitas: Jam instalado.");
+})();
+
+
 /* 21. CARTA SORPRESA */
 
 function initLetter() {

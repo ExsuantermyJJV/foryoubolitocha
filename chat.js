@@ -38,6 +38,10 @@ import {
 
   addDoc,
 
+  getDoc,
+
+  setDoc,
+
   updateDoc,
 
   deleteField,
@@ -147,6 +151,26 @@ function isAllowedChatEmail(email) {
 }
 
 const db = getFirestore(app);
+
+// Puente controlado para las funciones compartidas de script.js.
+// Expone únicamente la instancia y operaciones Firestore necesarias;
+// las reglas de seguridad siguen siendo la protección real de los datos.
+window.rolitasFirebase = Object.freeze({
+  app,
+  auth,
+  db,
+  collection,
+  doc,
+  addDoc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  query,
+  orderBy,
+  limit,
+  onSnapshot,
+  serverTimestamp
+});
 
 const storage = getStorage(app);
 
@@ -472,6 +496,22 @@ function installGameInviteCardStyles() {
 
       transform: scale(.98);
 
+    }
+
+    #chat-messages .chat-jam-invite-join {
+
+      width: 100%;
+      min-height: 42px;
+      margin-top: 3px;
+      background: linear-gradient(135deg, #d879b8, #9b62c2);
+      box-shadow: 0 5px 14px rgba(166, 91, 157, .22);
+      letter-spacing: .06em;
+
+    }
+
+    #chat-messages .chat-jam-invite-join:disabled {
+      opacity: .75;
+      cursor: wait;
     }
 
     #chat-messages .chat-unread-divider {
@@ -2100,6 +2140,7 @@ function renderMessages(docs, { initial = false } = {}) {
       deliveredAt: getTimestampMillis(data.deliveredAt),
       attachment: data.attachment || null,
       gameInvite: data.gameInvite || null,
+      jamInvite: data.jamInvite || null,
       replyTo: data.replyTo || null,
       reactions: data.reactions || null,
       pending: Boolean(item.metadata?.hasPendingWrites)
@@ -2155,6 +2196,40 @@ function renderMessages(docs, { initial = false } = {}) {
 
       bubble.appendChild(quote);
 
+    }
+
+    // Invitación interactiva para unirse a una sesión de música compartida.
+    // Solo la persona invitada ve el botón; quien envió la invitación no lo necesita.
+    if (!mine && data.jamInvite && typeof data.jamInvite === "object" && data.jamInvite.type === "music") {
+
+      const jamInviteCard = document.createElement("section");
+      jamInviteCard.className = "chat-game-invite chat-jam-invite";
+
+      const jamInviteTitle = document.createElement("strong");
+      jamInviteTitle.className = "chat-game-invite-title";
+      jamInviteTitle.textContent = "🎧 Escuchar música juntos";
+
+      const jamInviteDescription = document.createElement("p");
+      jamInviteDescription.className = "chat-game-invite-description";
+      jamInviteDescription.textContent = "Te está esperando en una sesión compartida. Únete para escuchar la misma música al mismo tiempo.";
+
+      const jamJoinButton = document.createElement("button");
+      jamJoinButton.type = "button";
+      jamJoinButton.className = "chat-game-invite-play chat-jam-invite-join";
+      jamJoinButton.textContent = "🎧 UNIRSE";
+      jamJoinButton.setAttribute("aria-label", "Unirse a la sesión de música");
+
+      jamJoinButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        jamJoinButton.disabled = true;
+        jamJoinButton.textContent = "Conectando…";
+        window.dispatchEvent(new CustomEvent("rolitas:join-jam", {
+          detail: { roomId: String(data.jamInvite.roomId || "rolitas-privado") }
+        }));
+      });
+
+      jamInviteCard.append(jamInviteTitle, jamInviteDescription, jamJoinButton);
+      bubble.appendChild(jamInviteCard);
     }
 
     if (data.gameInvite && typeof data.gameInvite === "object" && data.gameInvite.gameId) {
@@ -3554,6 +3629,10 @@ async function startAuthSession() {
 
   if (user && !isAllowedChatUser(user)) {
 
+    window.dispatchEvent(new CustomEvent("rolitas:auth-state", {
+      detail: { user: null }
+    }));
+
     await signOut(auth);
 
     currentUser = null;
@@ -3565,6 +3644,10 @@ async function startAuthSession() {
     return;
 
   }
+
+  window.dispatchEvent(new CustomEvent("rolitas:auth-state", {
+    detail: { user: user && isAllowedChatUser(user) ? user : null }
+  }));
 
   if (user) {
 
