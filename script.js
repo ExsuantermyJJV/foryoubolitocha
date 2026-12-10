@@ -191,12 +191,22 @@ function goHome() {
 
 // Delegación: también detecta iconos creados luego por módulos como Juegos.
 phoneScreen?.addEventListener("click", event => {
-  const button = event.target instanceof Element
-    ? event.target.closest("[data-open-app]")
-    : null;
-  if (!button || !phoneScreen.contains(button)) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+
+  // Navegación delegada: también funciona con pantallas creadas dinámicamente.
+  // La flecha de Cápsula se define aquí, no en chat.js.
+  const backButton = target.closest("[data-go-home]");
+  if (backButton && phoneScreen.contains(backButton)) {
+    event.preventDefault();
+    goHome();
+    return;
+  }
+
+  const appButton = target.closest("[data-open-app]");
+  if (!appButton || !phoneScreen.contains(appButton)) return;
   event.preventDefault();
-  openApp(button.dataset.openApp);
+  openApp(appButton.dataset.openApp);
 });
 
 // API pública para que los módulos dinámicos utilicen la navegación central.
@@ -525,12 +535,123 @@ window.addEventListener("storage", event => {
 updateUnreadBadge(unreadCount);
 
 
-/* 10. MENSAJES RECIBIDOS: SOLO CONTADOR DE NO LEÍDOS */
-window.addEventListener("rolitas:incoming-message", () => {
-  if (currentApp !== "messages") {
-    updateUnreadBadge(unreadCount + 1);
+/* 10. NOTIFICACIONES DE MENSAJES: ESTILO WHATSAPP */
+(function installMessageNotifications() {
+  if (!phoneScreen || document.getElementById("rolitas-message-notification-styles")) return;
+
+  const style = document.createElement("style");
+  style.id = "rolitas-message-notification-styles";
+  style.textContent = `
+    #rolitas-message-toast {
+      position:absolute;top:12px;left:12px;right:12px;z-index:100000;
+      display:flex;align-items:center;gap:11px;padding:12px 13px;
+      border:1px solid rgba(255,255,255,.16);border-radius:17px;
+      color:#fff;background:linear-gradient(145deg,rgba(37,48,43,.98),rgba(20,29,26,.98));
+      box-shadow:0 12px 32px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.09);
+      -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
+      cursor:pointer;animation:rolitasToastIn .22s ease-out;
+    }
+    #rolitas-message-toast[hidden]{display:none!important}
+    #rolitas-message-toast .rolitas-toast-avatar{
+      width:39px;height:39px;flex:0 0 39px;display:grid;place-items:center;
+      border-radius:50%;background:linear-gradient(145deg,#7bc9a5,#287b60);
+      color:white;font-size:17px;box-shadow:inset 0 1px 2px rgba(255,255,255,.3)
+    }
+    #rolitas-message-toast .rolitas-toast-copy{min-width:0;flex:1}
+    #rolitas-message-toast strong{display:block;font-size:12px;font-weight:800;line-height:1.35}
+    #rolitas-message-toast p{margin:3px 0 0;color:rgba(255,255,255,.82);font-size:11px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #rolitas-message-toast .rolitas-toast-time{align-self:flex-start;color:rgba(255,255,255,.62);font-size:9px;white-space:nowrap}
+    #rolitas-message-toast .rolitas-toast-enable{
+      display:none;margin-top:6px;padding:4px 8px;border:1px solid rgba(255,255,255,.2);
+      border-radius:8px;color:#d7f5e5;background:rgba(255,255,255,.08);font-size:9px;font-weight:700
+    }
+    #rolitas-message-toast.show-enable .rolitas-toast-enable{display:inline-block}
+    @keyframes rolitasToastIn{from{opacity:0;transform:translateY(-9px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+    @media(prefers-reduced-motion:reduce){#rolitas-message-toast{animation:none}}
+  `;
+  document.head.appendChild(style);
+
+  const toast = document.createElement("button");
+  toast.type = "button";
+  toast.id = "rolitas-message-toast";
+  toast.hidden = true;
+  toast.setAttribute("aria-label", "Abrir mensaje recibido");
+  toast.innerHTML = `
+    <span class="rolitas-toast-avatar" aria-hidden="true"><i class="fa-solid fa-comment-dots"></i></span>
+    <span class="rolitas-toast-copy">
+      <strong class="rolitas-toast-name">Nuevo mensaje</strong>
+      <p class="rolitas-toast-preview"></p>
+      <span class="rolitas-toast-enable">Activar notificaciones</span>
+    </span>
+    <span class="rolitas-toast-time">ahora</span>`;
+  phoneScreen.appendChild(toast);
+
+  let toastTimer = null;
+  let lastNotificationId = "";
+
+  function openMessages() {
+    toast.hidden = true;
+    if (toastTimer) clearTimeout(toastTimer);
+    openApp("messages");
   }
-});
+
+  toast.addEventListener("click", async event => {
+    if (event.target.closest(".rolitas-toast-enable")) {
+      event.stopPropagation();
+      if ("Notification" in window && Notification.permission === "default") {
+        const permission = await Notification.requestPermission();
+        toast.classList.toggle("show-enable", permission !== "granted");
+        if (permission === "granted") {
+          toast.querySelector(".rolitas-toast-enable").textContent = "Notificaciones activadas ✓";
+          setTimeout(() => toast.classList.remove("show-enable"), 1400);
+        }
+      }
+      return;
+    }
+    openMessages();
+  });
+
+  window.addEventListener("rolitas:incoming-message", event => {
+    const detail = event.detail || {};
+    const sender = String(detail.senderName || "Nuevo mensaje").slice(0, 60);
+    const preview = String(detail.text || "Te ha enviado un mensaje.").slice(0, 180);
+    const messageId = String(detail.messageId || `${sender}:${preview}:${Date.now()}`);
+    if (messageId === lastNotificationId) return;
+    lastNotificationId = messageId;
+
+    if (currentApp !== "messages") updateUnreadBadge(unreadCount + 1);
+
+    // Si la pestaña está en segundo plano y el usuario ya autorizó,
+    // mostrar la notificación nativa del navegador.
+    if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+      try {
+        const notification = new Notification(sender, {
+          body: preview,
+          tag: "nuestras-rolitas-message",
+          renotify: true,
+        });
+        notification.onclick = () => {
+          window.focus();
+          openMessages();
+          notification.close();
+        };
+      } catch (error) {
+        console.warn("No se pudo mostrar la notificación del navegador:", error);
+      }
+    }
+
+    // En primer plano, mostrar una tarjeta flotante dentro del teléfono.
+    if (!document.hidden && currentApp !== "messages") {
+      toast.querySelector(".rolitas-toast-name").textContent = sender;
+      toast.querySelector(".rolitas-toast-preview").textContent = preview;
+      toast.classList.toggle("show-enable", "Notification" in window && Notification.permission === "default");
+      toast.querySelector(".rolitas-toast-enable").textContent = "Activar notificaciones";
+      toast.hidden = false;
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 6500);
+    }
+  });
+})();
 
 
 /* 11. PERSONALIZACIÓN DEL TELÉFONO */
@@ -1454,3 +1575,401 @@ function initializePhone() {
 }
 
 initializePhone();
+
+/* =====================================================
+   24. NUEVA APLICACIÓN: CÁPSULA
+   Diario compartido en Firestore para los dos usuarios.
+===================================================== */
+
+(function installCapsuleApp() {
+  const APP_ID = "capsula";
+  if (!phoneScreen) return;
+
+  const appGrid = $(".app-grid");
+  if (!appGrid) {
+    console.warn("Cápsula: no se encontró .app-grid.");
+    return;
+  }
+
+  // El icono se instala independientemente de si la pantalla ya existía.
+  if (!appGrid.querySelector(`[data-open-app="${APP_ID}"]`)) {
+    const appButton = document.createElement("button");
+    appButton.type = "button";
+    appButton.className = "app-icon";
+    appButton.dataset.openApp = APP_ID;
+    appButton.setAttribute("aria-label", "Abrir Cápsula");
+    appButton.innerHTML = `
+      <span class="app-icon-image capsule-home-icon" aria-hidden="true">
+        <i class="fa-solid fa-book-open"></i>
+      </span>
+      <span class="app-icon-label">Cápsula</span>
+    `;
+    appGrid.appendChild(appButton);
+  }
+
+  let screen = document.querySelector(`[data-app-screen="${APP_ID}"]`);
+  if (!screen) {
+    screen = document.createElement("section");
+    screen.className = "app-screen capsule-screen";
+    screen.dataset.appScreen = APP_ID;
+    screen.hidden = true;
+    screen.innerHTML = `
+      <div class="capsule-topbar">
+        <button type="button" class="capsule-top-back" data-go-home aria-label="Volver al inicio"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>
+        <span>UN ESPACIO PARA DOS</span>
+        <span class="capsule-top-icon"><i class="fa-solid fa-heart"></i></span>
+      </div>
+
+      <header class="capsule-heading">
+        <p class="capsule-eyebrow">NUESTRA HISTORIA, EN PEQUEÑOS MOMENTOS</p>
+        <h1>Nuestra<br><em>Cápsula.</em></h1>
+        <p class="capsule-intro">Un lugar para guardar lo que vivimos y volver a leerlo juntos.</p>
+      </header>
+
+      <section class="capsule-choice" id="capsule-choice">
+        <p class="capsule-eyebrow">¿QUÉ TE GUSTARÍA HACER?</p>
+        <button type="button" class="capsule-choice-button" id="capsule-view">
+          <span class="capsule-choice-icon"><i class="fa-solid fa-book-open"></i></span>
+          <span><strong>Ver nuestros recuerdos</strong><small>Volver a esos momentos especiales.</small></span>
+          <i class="fa-solid fa-chevron-right"></i>
+        </button>
+        <button type="button" class="capsule-choice-button" id="capsule-write">
+          <span class="capsule-choice-icon"><i class="fa-solid fa-pen-nib"></i></span>
+          <span><strong>Anotar un recuerdo</strong><small>Guardar algo que no queremos olvidar.</small></span>
+          <i class="fa-solid fa-chevron-right"></i>
+        </button>
+      </section>
+
+      <section class="capsule-compose" id="capsule-compose" hidden>
+        <div class="capsule-compose-title">
+          <span class="capsule-compose-icon"><i class="fa-solid fa-pen-nib"></i></span>
+          <div><strong>Guardar un recuerdo</strong><small>Un momento para volver a vivir.</small></div>
+        </div>
+        <label class="capsule-label" for="capsule-title">¿Cómo lo llamarías?</label>
+        <input id="capsule-title" class="capsule-input" maxlength="70" placeholder="Ese día tan bonito..." autocomplete="off">
+        <label class="capsule-label" for="capsule-message">Escribe lo que quieras conservar</label>
+        <textarea id="capsule-message" class="capsule-textarea" maxlength="1200" rows="4" placeholder="No quiero olvidar que..."></textarea>
+        <div class="capsule-compose-footer">
+          <span class="capsule-counter" id="capsule-counter">0 / 1200</span>
+          <button type="button" class="capsule-save" id="capsule-save">
+            Guardar recuerdo <i class="fa-solid fa-arrow-right"></i>
+          </button>
+        </div>
+        <p class="capsule-feedback" id="capsule-feedback" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="capsule-archive" id="capsule-archive" hidden>
+        <div class="capsule-archive-heading">
+          <div><p class="capsule-eyebrow">PEQUEÑOS TESOROS</p><h2>Lo que guardamos</h2></div>
+          <span class="capsule-total" id="capsule-total">0</span>
+        </div>
+        <p class="capsule-sync-status" id="capsule-sync-status">Conectando con vuestro diario...</p>
+        <div class="capsule-empty" id="capsule-empty" hidden>
+          <span><i class="fa-regular fa-envelope-open"></i></span>
+          <strong>La historia comienza aquí.</strong>
+          <p>El primer recuerdo está esperando ser escrito.</p>
+        </div>
+        <div class="capsule-list" id="capsule-list"></div>
+      </section>
+      <p class="capsule-footnote"><i class="fa-solid fa-lock"></i> Diario privado compartido entre los dos.</p>
+    `;
+    phoneScreen.appendChild(screen);
+  }
+
+  if (!document.getElementById("rolitas-capsule-styles")) {
+    const style = document.createElement("style");
+    style.id = "rolitas-capsule-styles";
+    style.textContent = `
+      .capsule-home-icon{display:grid;place-items:center;width:58px;height:58px;border-radius:19px;color:#fff;font-size:23px;background:linear-gradient(145deg,#ef9bba,#b75c88);box-shadow:0 8px 18px rgba(183,92,136,.28)}
+      /* Iconos de inicio con acabado de vidrio, volumen y reflejo. */
+      #phone-screen .app-icon-image{
+        position:relative;isolation:isolate;overflow:hidden;
+        display:grid;place-items:center;width:58px;height:58px;
+        border:1px solid rgba(255,255,255,.28);
+        border-radius:19px;color:#fff;
+        box-shadow:0 8px 17px rgba(0,0,0,.28),inset 0 1px 1px rgba(255,255,255,.42),inset 0 -5px 10px rgba(0,0,0,.13);
+        transform:translateZ(0);
+      }
+      #phone-screen .app-icon-image::before{
+        content:"";position:absolute;inset:0 0 42%;z-index:-1;
+        border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.34),rgba(255,255,255,0));
+        pointer-events:none;
+      }
+      #phone-screen .app-icon-image::after{
+        content:"";position:absolute;left:8px;right:8px;top:4px;height:13px;
+        border-radius:50%;background:rgba(255,255,255,.16);filter:blur(5px);
+        pointer-events:none;
+      }
+      #phone-screen .app-icon-image>i{
+        position:relative;z-index:1;font-size:25px;line-height:1;
+        color:#fff;text-shadow:0 2px 4px rgba(45,12,35,.28);
+        filter:drop-shadow(0 2px 2px rgba(0,0,0,.2));
+      }
+      /* Paleta equilibrada: un color propio por aplicación, sin repetir rosas. */
+      #phone-screen .app-icon--messages{background:linear-gradient(145deg,#f49ac0 0%,#c94f8d 56%,#87365f 100%)!important}
+      #phone-screen .app-icon--music{background:linear-gradient(145deg,#c2a5ff 0%,#9870e0 55%,#6544b2 100%)!important}
+      #phone-screen .app-icon--letters{background:linear-gradient(145deg,#e8b9a4 0%,#bd8275 56%,#85534f 100%)!important}
+      #phone-screen .app-icon--photos{background:linear-gradient(145deg,#ffd09b 0%,#e59a59 55%,#b76d38 100%)!important}
+      #phone-screen .app-icon--settings{background:linear-gradient(145deg,#aebfe2 0%,#7185b2 55%,#4a5d86 100%)!important}
+      #phone-screen .capsule-home-icon,
+      #phone-screen button[data-open-app="capsula"] .capsule-home-icon{
+        position:relative;isolation:isolate;overflow:hidden;
+        display:grid;place-items:center;width:58px;height:58px;
+        border:1px solid rgba(255,255,255,.28);border-radius:19px;
+        color:#fff;font-size:23px;
+        background:linear-gradient(145deg,#a8cdbb 0%,#6eaa8c 56%,#477c68 100%)!important;
+        box-shadow:0 8px 17px rgba(0,0,0,.28),inset 0 1px 1px rgba(255,255,255,.42),inset 0 -5px 10px rgba(0,0,0,.13);
+        transform:translateZ(0);
+      }
+      #phone-screen button[data-open-app="games"] .app-icon-image{
+        background:linear-gradient(145deg,#c7a3d9 0%,#a477bd 56%,#79509b 100%)!important;
+      }
+      #phone-screen button[data-open-app="capsula"] .capsule-home-icon::before,
+      #phone-screen button[data-open-app="capsula"] .capsule-home-icon::after{
+        content:"";position:absolute;pointer-events:none;
+      }
+      #phone-screen button[data-open-app="capsula"] .capsule-home-icon::before{
+        inset:0 0 42%;z-index:0;border-radius:inherit;
+        background:linear-gradient(180deg,rgba(255,255,255,.34),rgba(255,255,255,0));
+      }
+      #phone-screen button[data-open-app="capsula"] .capsule-home-icon::after{
+        left:8px;right:8px;top:4px;height:13px;border-radius:50%;
+        background:rgba(255,255,255,.16);filter:blur(5px);
+      }
+      #phone-screen button[data-open-app="capsula"] .capsule-home-icon>i{
+        position:relative;z-index:1;color:#fff;font-size:25px;
+        text-shadow:0 2px 4px rgba(45,12,35,.28);
+        filter:drop-shadow(0 2px 2px rgba(0,0,0,.2));
+      }
+      #phone-screen .app-icon:active .app-icon-image{transform:scale(.94);filter:brightness(1.08)}
+      #phone-screen .app-icon{gap:7px}
+      #phone-screen .app-icon>span:last-child{font-weight:650;text-shadow:0 1px 3px rgba(0,0,0,.35)}
+      /* Oculta la barra visual, pero mantiene el desplazamiento táctil. */
+      #phone-screen,#phone-screen .app-screen{
+        scrollbar-width:none;-ms-overflow-style:none;
+      }
+      #phone-screen::-webkit-scrollbar,
+      #phone-screen .app-screen::-webkit-scrollbar{display:none;width:0;height:0}
+      .capsule-screen{box-sizing:border-box;min-height:100%;padding:18px 19px 34px;color:#fff4f8;overflow-y:auto;background:radial-gradient(ellipse at 95% 8%,rgba(210,111,157,.18),transparent 38%),linear-gradient(160deg,#211723 0%,#17121d 55%,#211522 100%);font-family:inherit}
+      .capsule-screen[hidden]{display:none!important}
+      .capsule-screen .capsule-small-back{display:none!important}
+      .capsule-topbar{display:grid;grid-template-columns:36px 1fr 36px;align-items:center;gap:12px}
+      .capsule-top-back{width:36px;height:36px;display:grid;place-items:center;padding:0;border:1px solid rgba(255,255,255,.15);border-radius:13px;color:#f5bfd5;background:rgba(255,255,255,.09);font-size:15px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+      .capsule-top-back:active{transform:scale(.94);background:rgba(255,255,255,.16)}
+      .capsule-top-back:focus-visible{outline:2px solid #e99cbd;outline-offset:3px}
+      .capsule-topbar>span:nth-child(2){color:#f0b7d0;font-size:9px;font-weight:850;letter-spacing:2px;text-align:center}
+      .capsule-top-spacer{width:36px;height:36px}
+      .capsule-top-icon{width:36px;height:36px;display:grid;place-items:center;border-radius:13px;color:#ffe0ec;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15)}
+      .capsule-heading{padding:27px 2px 23px}
+      .capsule-eyebrow{margin:0 0 9px;color:#df8fb4;font-size:9px;font-weight:800;letter-spacing:1.6px}
+      .capsule-heading h1{margin:0;color:#fff6fa;font-family:Georgia,serif;font-size:clamp(35px,9vw,46px);line-height:.98;letter-spacing:-1.8px}
+      .capsule-heading h1 em{color:#e99cbd;font-weight:500}
+      .capsule-intro{max-width:340px;margin:14px 0 0;color:#eadde5;font-size:13px;font-weight:500;line-height:1.7}
+      .capsule-choice,.capsule-compose{padding:17px;border:1px solid rgba(255,255,255,.11);border-radius:21px;background:linear-gradient(145deg,rgba(92,49,70,.58),rgba(39,27,42,.82));box-shadow:0 12px 28px rgba(0,0,0,.17),inset 0 1px 0 rgba(255,255,255,.06)}
+      .capsule-choice-button{display:flex;align-items:center;gap:11px;width:100%;margin-top:10px;padding:13px;border:1px solid rgba(255,255,255,.09);border-radius:15px;color:#fff4f8;text-align:left;background:rgba(255,255,255,.045);cursor:pointer}
+      .capsule-choice-button>span:nth-child(2){flex:1}
+      .capsule-choice-button strong,.capsule-choice-button small{display:block}
+      .capsule-choice-button strong{font-size:12px}
+      .capsule-choice-button small{margin-top:4px;color:#d9c8d2;font-size:11px;font-weight:500}
+      .capsule-choice-button>i{color:#e6a0bf;font-size:11px}
+      .capsule-choice-icon,.capsule-compose-icon{width:39px;height:39px;display:grid;place-items:center;border-radius:13px;color:#ffc2dc;background:rgba(226,125,170,.17)}
+      .capsule-small-back{display:inline-flex;align-items:center;gap:7px;margin:0 0 14px;padding:7px 0;border:0;color:#e7a9c5;background:none;font-size:11px}
+      .capsule-compose-title{display:flex;align-items:center;gap:11px;margin-bottom:17px}
+      .capsule-compose-title strong,.capsule-compose-title small{display:block}
+      .capsule-compose-title strong{font-size:13px}
+      .capsule-compose-title small{margin-top:3px;color:#d9c8d2;font-size:11px;font-weight:500}
+      .capsule-label{display:block;margin:12px 0 7px;color:#e7b8ce;font-size:10px;font-weight:700}
+      .capsule-input,.capsule-textarea{display:block;width:100%;box-sizing:border-box;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:11px 12px;background:rgba(12,9,16,.35);color:#fff5fa;font:inherit;font-size:12px;outline:none}
+      .capsule-input:focus,.capsule-textarea:focus{border-color:rgba(232,145,184,.65);box-shadow:0 0 0 3px rgba(232,145,184,.09)}
+      .capsule-input::placeholder,.capsule-textarea::placeholder{color:rgba(255,239,247,.35)}
+      .capsule-textarea{resize:vertical;min-height:94px;line-height:1.55}
+      .capsule-compose-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:11px}
+      .capsule-counter{color:#cdbac6;font-size:10px}
+      .capsule-save{display:flex;align-items:center;gap:9px;padding:10px 13px;border:0;border-radius:12px;color:#351d2b;background:linear-gradient(135deg,#f2b1cd,#d87eaa);font-size:10px;font-weight:800;cursor:pointer}
+      .capsule-save:disabled{opacity:.55;cursor:wait}
+      .capsule-feedback{min-height:13px;margin:8px 0 0;color:#f0a9c8;font-size:10px}
+      .capsule-archive{margin-top:3px}
+      .capsule-archive-heading{display:flex;align-items:end;justify-content:space-between;margin:10px 0 13px}
+      .capsule-archive-heading .capsule-eyebrow{margin-bottom:5px}
+      .capsule-archive-heading h2{margin:0;font-family:Georgia,serif;font-size:22px;font-weight:600}
+      .capsule-total{min-width:27px;height:27px;display:grid;place-items:center;border-radius:50%;background:rgba(220,139,177,.16);color:#f2b2ce;font-size:11px;font-weight:800}
+      .capsule-sync-status{color:#d9c8d2;font-size:11px;font-weight:500}
+      .capsule-empty{padding:25px 12px;text-align:center;border:1px dashed rgba(255,255,255,.14);border-radius:17px;color:#e4d5df}
+      .capsule-empty>span{width:42px;height:42px;display:grid;place-items:center;margin:0 auto 10px;border-radius:15px;background:rgba(255,255,255,.06);color:#e9a1c0;font-size:17px}
+      .capsule-empty strong{display:block;color:#fff7fa;font-size:13px}
+      .capsule-empty p{margin:6px 0 0;font-size:10px}
+      .capsule-list{display:grid;gap:10px}
+      .capsule-entry{padding:15px 14px;border:1px solid rgba(255,255,255,.09);border-radius:16px;background:rgba(255,255,255,.045)}
+      .capsule-entry-date{color:#f0a9ca;font-size:10px;font-weight:800;letter-spacing:.5px}
+      .capsule-entry-author{margin-left:7px;color:#d8c5d0;font-size:10px}
+      .capsule-entry h3{margin:7px 0;color:#fff8fb;font-family:Georgia,serif;font-size:18px}
+      .capsule-entry p{margin:0;color:#f0e5eb;font-size:12px;font-weight:500;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+      .capsule-footnote{display:flex;justify-content:center;align-items:center;gap:6px;margin:19px 0 0;color:#c8b5c1;font-size:10px}
+      @media(max-width:380px){.capsule-screen{padding-left:15px;padding-right:15px}.capsule-choice,.capsule-compose{padding:14px}.capsule-save{padding:10px}}
+    `;
+    document.head.appendChild(style);
+  }
+
+  const $c = selector => screen.querySelector(selector);
+  const choice = $c("#capsule-choice");
+  const compose = $c("#capsule-compose");
+  const archive = $c("#capsule-archive");
+  const titleInput = $c("#capsule-title");
+  const messageInput = $c("#capsule-message");
+  const counter = $c("#capsule-counter");
+  const saveButton = $c("#capsule-save");
+  const feedback = $c("#capsule-feedback");
+  const list = $c("#capsule-list");
+  const empty = $c("#capsule-empty");
+  const total = $c("#capsule-total");
+  const syncStatus = $c("#capsule-sync-status");
+
+  let currentUser = null;
+  let stopEntriesListener = null;
+  let saving = false;
+
+  function showCapsuleView(view) {
+    choice.hidden = view !== "menu";
+    compose.hidden = view !== "write";
+    archive.hidden = view !== "read";
+    if (view === "write") titleInput.focus();
+  }
+
+  $c("#capsule-view").addEventListener("click", () => {
+    showCapsuleView("read");
+    startSharedDiary();
+  });
+
+  $c("#capsule-write").addEventListener("click", () => {
+    showCapsuleView("write");
+  });
+
+  messageInput.addEventListener("input", () => {
+    counter.textContent = `${messageInput.value.length} / 1200`;
+  });
+
+  function formatEntryDate(timestamp) {
+    const date = timestamp?.toDate ? timestamp.toDate() : new Date();
+    return new Intl.DateTimeFormat("es-CO", {
+      day: "numeric", month: "long", year: "numeric",
+      hour: "numeric", minute: "2-digit"
+    }).format(date);
+  }
+
+  function renderEntries(docs) {
+    list.replaceChildren();
+    total.textContent = String(docs.length);
+    empty.hidden = docs.length > 0;
+
+    const fragment = document.createDocumentFragment();
+    docs.forEach(item => {
+      const data = item.data();
+      const article = document.createElement("article");
+      article.className = "capsule-entry";
+
+      const date = document.createElement("span");
+      date.className = "capsule-entry-date";
+      date.textContent = formatEntryDate(data.createdAt);
+
+      const author = document.createElement("span");
+      author.className = "capsule-entry-author";
+      author.textContent = data.createdByName || "Uno de los dos";
+
+      const heading = document.createElement("h3");
+      heading.textContent = data.title || "Un recuerdo";
+
+      const body = document.createElement("p");
+      body.textContent = data.message || "";
+
+      article.append(date, author, heading, body);
+      fragment.appendChild(article);
+    });
+    list.appendChild(fragment);
+  }
+
+  function startSharedDiary() {
+    const firebase = window.rolitasFirebase;
+    if (!firebase || !currentUser) {
+      syncStatus.textContent = "Inicia sesión para abrir vuestro diario.";
+      return;
+    }
+    if (stopEntriesListener) return;
+
+    const entriesRef = firebase.collection(firebase.db, "capsuleEntries");
+    const entriesQuery = firebase.query(entriesRef, firebase.orderBy("createdAt", "desc"));
+
+    syncStatus.textContent = "Sincronizando recuerdos...";
+    stopEntriesListener = firebase.onSnapshot(entriesQuery, snapshot => {
+      if (!currentUser) return;
+      renderEntries(snapshot.docs);
+      syncStatus.textContent = "Sincronizado · ambos pueden ver estos recuerdos";
+    }, error => {
+      console.error("Cápsula: error cargando recuerdos compartidos.", error);
+      syncStatus.textContent = "No se pudieron cargar. Revisa las reglas de Firestore.";
+    });
+  }
+
+  saveButton.addEventListener("click", async () => {
+    const title = titleInput.value.trim();
+    const message = messageInput.value.trim();
+    const firebase = window.rolitasFirebase;
+
+    if (!title || !message) {
+      feedback.textContent = "Escribe un título y un recuerdo antes de guardarlo.";
+      return;
+    }
+    if (!currentUser || !firebase) {
+      feedback.textContent = "Inicia sesión para guardar en el diario compartido.";
+      return;
+    }
+    if (saving) return;
+
+    saving = true;
+    saveButton.disabled = true;
+    feedback.textContent = "Guardando para los dos...";
+
+    try {
+      await firebase.addDoc(
+        firebase.collection(firebase.db, "capsuleEntries"),
+        {
+          title: title.slice(0, 70),
+          message: message.slice(0, 1200),
+          createdAt: firebase.serverTimestamp(),
+          createdBy: currentUser.uid,
+          createdByName: currentUser.displayName || currentUser.email || "Uno de los dos"
+        }
+      );
+      titleInput.value = "";
+      messageInput.value = "";
+      counter.textContent = "0 / 1200";
+      feedback.textContent = "Recuerdo guardado. Ya pueden verlo los dos. ♥";
+    } catch (error) {
+      console.error("Cápsula: no se pudo guardar.", error);
+      feedback.textContent = "No se pudo guardar. Revisa la conexión y las reglas de Firestore.";
+    } finally {
+      saving = false;
+      saveButton.disabled = false;
+    }
+  });
+
+  function handleAuthChange(event) {
+    currentUser = event.detail?.user || null;
+    if (currentUser) {
+      if (!archive.hidden) startSharedDiary();
+    } else {
+      if (stopEntriesListener) stopEntriesListener();
+      stopEntriesListener = null;
+      list.replaceChildren();
+      total.textContent = "0";
+      syncStatus.textContent = "Inicia sesión para ver el diario.";
+    }
+  }
+
+  window.addEventListener("rolitas:auth-state", handleAuthChange);
+  if (window.rolitasFirebase?.auth?.currentUser) {
+    currentUser = window.rolitasFirebase.auth.currentUser;
+  }
+
+  showCapsuleView("menu");
+  console.log("Nuestras rolitas: Cápsula compartida instalada.");
+})();

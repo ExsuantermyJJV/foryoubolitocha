@@ -1028,6 +1028,8 @@ let currentUser = null;
 
 let stopMessagesListener = null;
 
+let stopCapsuleListener = null;
+
 let stopPresenceListener = null;
 
 let stopConnectionListener = null;
@@ -2829,7 +2831,14 @@ function startMessagesListener(user) {
 
               detail: {
 
-                text: data.text || "Te ha llegado un mensaje."
+                messageId: change.doc.id,
+
+                senderName: data.senderName || "Nuevo mensaje",
+
+                text: data.text
+                  || (data.attachment?.name ? `📎 ${data.attachment.name}` : "")
+                  || (data.gameInvite?.title ? `🎮 ${data.gameInvite.title}` : "")
+                  || "Te ha enviado un mensaje."
 
               }
 
@@ -3341,6 +3350,8 @@ async function startAuthSession() {
 
   }
 
+  stopCapsuleSync();
+
   if (messagesBox) {
 
     messagesBox.replaceChildren();
@@ -3410,6 +3421,8 @@ async function startAuthSession() {
 
     startPresenceTracking(user);
 
+    startCapsuleSync(user);
+
   } else {
 
     currentUser = null;
@@ -3449,3 +3462,263 @@ async function startAuthSession() {
 }
 
 startAuthSession();
+
+/* ==========================================
+   16. CÁPSULA COMPARTIDA: DIARIO DE RECUERDOS
+   Los recuerdos se guardan en Firestore.
+   Solo se permite leer y crear; no hay borrado
+   ni edición desde esta aplicación.
+========================================== */
+
+const capsuleEntriesRef = collection(db, "capsuleEntries");
+let capsuleCurrentEntries = [];
+let capsuleUiInstalled = false;
+
+function capsuleFormatDate(value) {
+  const date = value?.toDate ? value.toDate() : new Date(value || 0);
+  if (Number.isNaN(date.getTime())) return "Fecha no disponible";
+  return new Intl.DateTimeFormat("es-CO", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit"
+  }).format(date);
+}
+
+function installCapsuleSharedUi() {
+  if (capsuleUiInstalled) return true;
+
+  const screen = document.querySelector('[data-app-screen="capsula"]');
+  if (!screen) {
+    console.warn("Cápsula: no se encontró la pantalla creada por script.js.");
+    return false;
+  }
+
+  const appGrid = document.querySelector(".app-grid");
+  const compose = screen.querySelector(".capsule-compose");
+  const archive = screen.querySelector(".capsule-archive");
+  const list = screen.querySelector("#capsule-list");
+  const feedback = screen.querySelector("#capsule-feedback");
+  const titleInput = screen.querySelector("#capsule-title");
+  const messageInput = screen.querySelector("#capsule-message");
+  const saveButton = screen.querySelector("#capsule-save");
+
+  if (!compose || !archive || !list || !saveButton || !titleInput || !messageInput) {
+    console.warn("Cápsula: faltan elementos de la interfaz. Revisa la sección Cápsula de script.js.");
+    return false;
+  }
+
+  if (appGrid && !appGrid.querySelector('[data-open-app="capsula"]')) {
+    const iconButton = document.createElement("button");
+    iconButton.type = "button";
+    iconButton.className = "app-icon";
+    iconButton.dataset.openApp = "capsula";
+    iconButton.innerHTML = `
+      <span class="app-icon-image capsule-home-icon" aria-hidden="true">
+        <i class="fa-solid fa-book-open"></i>
+      </span>
+      <span class="app-icon-label">Cápsula</span>`;
+    appGrid.appendChild(iconButton);
+  }
+
+  // Reutilizar el único menú que ya crea script.js.
+  // Antes se insertaba otro menú encima y por eso aparecían dos tarjetas iguales.
+  const choice = screen.querySelector("#capsule-choice");
+  const viewButton = screen.querySelector("#capsule-view");
+  const writeButton = screen.querySelector("#capsule-write");
+
+  if (!choice || !viewButton || !writeButton) {
+    console.warn("Cápsula: no se encontró el menú original de opciones.");
+    return false;
+  }
+
+  viewButton.dataset.capsuleChoice = "view";
+  writeButton.dataset.capsuleChoice = "write";
+
+  compose.hidden = true;
+  archive.hidden = true;
+  list.replaceChildren();
+
+  const style = document.createElement("style");
+  style.id = "rolitas-capsule-no-delete";
+  style.textContent = `
+    .capsule-delete,[data-delete-capsule]{display:none!important}
+    .capsule-screen .capsule-small-back,
+    .capsule-screen .capsule-back{display:none!important}
+    .capsule-change-choice{display:none!important}
+    .capsule-sync-note{display:none!important}
+    .capsule-screen,
+    .capsule-screen * { scrollbar-width:none; }
+    .capsule-screen::-webkit-scrollbar,
+    .capsule-screen *::-webkit-scrollbar { display:none;width:0;height:0; }
+  `;
+  if (!document.getElementById(style.id)) document.head.appendChild(style);
+
+  function showChoice() {
+    choice.hidden = false;
+    compose.hidden = true;
+    archive.hidden = true;
+  }
+
+  function showView(view) {
+    choice.hidden = true;
+    compose.hidden = view !== "write";
+    archive.hidden = view !== "view";
+    if (view === "write") titleInput.focus({ preventScroll: true });
+  }
+
+  choice.addEventListener("click", event => {
+    const button = event.target.closest("[data-capsule-choice]");
+    if (!button) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    showView(button.dataset.capsuleChoice);
+  }, true);
+
+  screen.querySelectorAll("[data-capsule-menu]").forEach(button => {
+    button.addEventListener("click", event => {
+      event.preventDefault();
+      showChoice();
+    });
+  });
+
+  // Al volver a abrir Cápsula, mostrar solamente el menú original.
+  const observer = new MutationObserver(() => {
+    if (!screen.hidden) showChoice();
+  });
+  observer.observe(screen, { attributes: true, attributeFilter: ["hidden"] });
+
+  // Capturar antes que los listeners antiguos: no guardar localmente ni borrar.
+  document.addEventListener("click", async event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+
+    const deleteButton = target.closest(
+      "#capsule-list [data-delete-capsule], #capsule-list .capsule-delete"
+    );
+    if (deleteButton) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (feedback) feedback.textContent = "Los recuerdos de nuestra Cápsula no se pueden borrar.";
+      return;
+    }
+
+    const clickedSave = target.closest("#capsule-save");
+    if (!clickedSave) return;
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    if (!isAllowedChatUser(currentUser)) {
+      if (feedback) feedback.textContent = "Inicia sesión con una de las dos cuentas autorizadas para guardar recuerdos.";
+      return;
+    }
+
+    const title = titleInput.value.trim().slice(0, 70);
+    const message = messageInput.value.trim().slice(0, 1200);
+    if (!title || !message) {
+      if (feedback) feedback.textContent = "Escribe un título y un recuerdo antes de guardarlo.";
+      return;
+    }
+
+    clickedSave.disabled = true;
+    if (feedback) feedback.textContent = "Guardando nuestro recuerdo...";
+    try {
+      await addDoc(capsuleEntriesRef, {
+        title,
+        message,
+        authorUid: currentUser.uid,
+        authorEmail: currentUser.email || "",
+        createdAt: serverTimestamp()
+      });
+
+      titleInput.value = "";
+      messageInput.value = "";
+      const counter = screen.querySelector("#capsule-counter");
+      if (counter) counter.textContent = "0 / 1200";
+      if (feedback) feedback.textContent = "Nuestro recuerdo quedó guardado. Ahora los dos podemos verlo. ♥";
+      showView("view");
+    } catch (error) {
+      console.error("No se pudo guardar el recuerdo compartido:", error);
+      if (feedback) feedback.textContent = "No se pudo guardar. Revisa las reglas de Firestore para capsuleEntries.";
+    } finally {
+      clickedSave.disabled = false;
+    }
+  }, true);
+
+  capsuleUiInstalled = true;
+  return true;
+}
+
+function renderSharedCapsuleEntries(snapshot) {
+  const screen = document.querySelector('[data-app-screen="capsula"]');
+  const list = screen?.querySelector("#capsule-list");
+  const empty = screen?.querySelector("#capsule-empty");
+  const total = screen?.querySelector("#capsule-total");
+  if (!list || !empty || !total) return;
+
+  capsuleCurrentEntries = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+  list.replaceChildren();
+  empty.hidden = capsuleCurrentEntries.length > 0;
+  total.textContent = String(capsuleCurrentEntries.length);
+
+  const fragment = document.createDocumentFragment();
+  capsuleCurrentEntries.forEach(entry => {
+    const article = document.createElement("article");
+    article.className = "capsule-entry";
+
+    const date = document.createElement("span");
+    date.className = "capsule-entry-date";
+    date.textContent = capsuleFormatDate(entry.createdAt);
+
+    const heading = document.createElement("h3");
+    heading.textContent = String(entry.title || "Un recuerdo");
+
+    const message = document.createElement("p");
+    message.textContent = String(entry.message || "");
+
+    const author = document.createElement("span");
+    author.className = "capsule-entry-author";
+    author.textContent = entry.authorUid === currentUser?.uid
+      ? "Lo guardaste tú"
+      : "Lo guardó la otra persona";
+    author.style.cssText = "display:block;margin-top:10px;color:#f0b2cf;font-size:11px;font-weight:700;letter-spacing:.1px";
+
+    article.append(date, heading, message, author);
+    fragment.appendChild(article);
+  });
+  list.appendChild(fragment);
+}
+
+function startCapsuleSync(user) {
+  if (!isAllowedChatUser(user)) return;
+  installCapsuleSharedUi();
+
+  if (stopCapsuleListener) {
+    stopCapsuleListener();
+    stopCapsuleListener = null;
+  }
+
+  const capsuleQuery = query(capsuleEntriesRef, orderBy("createdAt", "desc"), limit(200));
+  stopCapsuleListener = onSnapshot(
+    capsuleQuery,
+    (snapshot) => {
+      if (currentUser?.uid !== user.uid) return;
+      renderSharedCapsuleEntries(snapshot);
+    },
+    (error) => {
+      console.error("Error sincronizando Cápsula:", error);
+      const feedback = document.querySelector('[data-app-screen="capsula"] #capsule-feedback');
+      if (feedback) feedback.textContent = "No se pudieron cargar los recuerdos. Revisa las reglas de Firestore.";
+    }
+  );
+}
+
+function stopCapsuleSync() {
+  if (stopCapsuleListener) {
+    stopCapsuleListener();
+    stopCapsuleListener = null;
+  }
+  capsuleCurrentEntries = [];
+}
