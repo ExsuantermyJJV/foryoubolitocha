@@ -76,8 +76,11 @@ function describeGameError(error, fallback) {
   if (error?.code === "permission-denied") {
     return "Firebase rechazó la operación. Revisa las reglas de Firestore para la colección games y el chat.";
   }
-  if (error?.code === "resource-exhausted" || error?.code === "invalid-argument") {
-    return "El dibujo o los datos superan el tamaño permitido. Intenta con un dibujo más sencillo.";
+  if (error?.code === "resource-exhausted") {
+    return "Firebase rechazó el envío por límite de tamaño o cuota. El dibujo se ha reducido; revisa también la cuota del proyecto.";
+  }
+  if (error?.code === "invalid-argument") {
+    return "Firebase rechazó el formato de los datos. Revisa la consola: este error ya no debería ocurrir por los puntos del dibujo.";
   }
   return `${fallback} (${error?.code || error?.message || "error desconocido"}).`;
 }
@@ -525,6 +528,43 @@ const styles = `
   outline: 2px solid #f2a5d3 !important;
   outline-offset: 3px !important;
 }
+
+#rolitas-games-screen .rg-draw-tools {
+  display: grid !important;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr) !important;
+  gap: 10px !important;
+  margin: 10px 0 12px !important;
+  padding: 12px !important;
+  border: 1px solid rgba(255,255,255,.12) !important;
+  border-radius: 14px !important;
+  background: rgba(30,20,34,.72) !important;
+}
+#rolitas-games-screen .rg-draw-tools label {
+  display: grid !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+  color: #f2ddec !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+}
+#rolitas-games-screen .rg-draw-tools .rg-select {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+#rolitas-games-screen .rg-draw-tools input[type="range"] {
+  width: 100% !important;
+  accent-color: #df83bc !important;
+}
+#rolitas-games-screen .rg-draw-tools .rg-fill-option {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  grid-column: 1 / -1 !important;
+}
+#rolitas-games-screen .rg-draw-tools input[type="checkbox"] {
+  accent-color: #df83bc !important;
+}
+
 
 #rolitas-games-screen .rg-hangman {
   display: flex !important;
@@ -1051,30 +1091,108 @@ function drawCanvasBase(canvas) {
 function paintStrokes(canvas, strokes) {
   drawCanvasBase(canvas);
   const ctx = canvas.getContext("2d");
+
   (strokes || []).forEach(stroke => {
-    if (!stroke.points?.length) return;
-    ctx.beginPath(); ctx.strokeStyle = stroke.color || "#222"; ctx.lineWidth = stroke.width || 5;
-    stroke.points.forEach((p,i) => i ? ctx.lineTo(p[0],p[1]) : ctx.moveTo(p[0],p[1]));
-    if (stroke.points.length === 1) { const p=stroke.points[0]; ctx.lineTo(p[0]+.1,p[1]+.1); }
+    const raw = stroke?.points || [];
+    if (!raw.length) return;
+
+    const points = typeof raw[0] === "number"
+      ? Array.from({ length: Math.floor(raw.length / 2) }, (_, i) => [raw[i * 2], raw[i * 2 + 1]])
+      : raw;
+    if (!points.length) return;
+
+    const tool = stroke.tool || "brush";
+    ctx.beginPath();
+    ctx.strokeStyle = stroke.color || "#29202d";
+    ctx.fillStyle = stroke.color || "#29202d";
+    ctx.lineWidth = Math.max(1, Math.min(40, Number(stroke.width) || 6));
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    if (tool === "line" && points.length >= 2) {
+      ctx.moveTo(points[0][0], points[0][1]);
+      ctx.lineTo(points[points.length - 1][0], points[points.length - 1][1]);
+      ctx.stroke();
+      return;
+    }
+
+    if (tool === "circle" && points.length >= 2) {
+      const a = points[0], b = points[points.length - 1];
+      const rx = Math.abs(b[0] - a[0]) / 2;
+      const ry = Math.abs(b[1] - a[1]) / 2;
+      ctx.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2,
+        Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+      if (stroke.fill) ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    if (tool === "rect" && points.length >= 2) {
+      const a = points[0], b = points[points.length - 1];
+      ctx.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+      if (stroke.fill) ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    points.forEach((point, index) => {
+      if (!Array.isArray(point) || point.length < 2) return;
+      if (index === 0) ctx.moveTo(point[0], point[1]);
+      else ctx.lineTo(point[0], point[1]);
+    });
+
+    if (tool === "closed" && points.length >= 3) {
+      ctx.closePath();
+      if (stroke.fill) ctx.fill();
+    }
+    if (points.length === 1) {
+      ctx.lineTo(points[0][0] + .1, points[0][1] + .1);
+    }
     ctx.stroke();
   });
 }
-function compactCanvasStrokes(strokes, maxPoints = 1800) {
-  const total = strokes.reduce((sum, stroke) => sum + (stroke.points?.length || 0), 0);
-  if (total <= maxPoints) return strokes;
+function compactCanvasStrokes(strokes, maxPoints = 1200) {
+  // Firestore no admite arrays anidados: [[x,y],[x,y]] provoca
+  // INVALID_ARGUMENT. Guardamos cada trazo como una lista plana
+  // de números: [x,y,x,y]. Se mantiene compatibilidad al dibujar
+  // partidas antiguas que todavía tengan pares [x,y].
+  const valid = (strokes || [])
+    .map(stroke => ({
+      color: String(stroke.color || "#29202d").slice(0, 20),
+      width: Math.max(1, Math.min(40, Number(stroke.width) || 6)),
+      tool: ["brush","eraser","line","circle","rect","closed"].includes(stroke.tool) ? stroke.tool : "brush",
+      fill: stroke.fill === true,
+      points: (stroke.points || [])
+        .filter(p => Array.isArray(p) && p.length >= 2 &&
+          Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+        .map(p => [Math.round(Number(p[0])), Math.round(Number(p[1]))])
+    }))
+    .filter(stroke => stroke.points.length);
 
-  const stride = Math.ceil(total / maxPoints);
-  return strokes
-    .map(stroke => {
-      const points = stroke.points || [];
-      if (points.length <= 2) return { ...stroke, points };
+  const total = valid.reduce((sum, stroke) => sum + stroke.points.length, 0);
+  const stride = total > maxPoints ? total / maxPoints : 1;
+  let globalIndex = 0;
 
-      const reduced = points.filter((point, index) =>
-        index === 0 || index === points.length - 1 || index % stride === 0
-      );
-      return { ...stroke, points: reduced };
-    })
-    .filter(stroke => stroke.points?.length);
+  return valid.map(stroke => {
+    const reduced = [];
+    stroke.points.forEach((point, index) => {
+      const keep = total <= maxPoints ||
+        index === 0 ||
+        index === stroke.points.length - 1 ||
+        Math.floor(globalIndex / stride) !== Math.floor((globalIndex + 1) / stride);
+      if (keep) reduced.push(point);
+      globalIndex++;
+    });
+
+    // Aplanar los pares para que no haya arrays dentro de arrays.
+    return {
+      color: stroke.color,
+      width: stroke.width,
+      tool: stroke.tool,
+      fill: stroke.fill,
+      points: reduced.flatMap(point => point)
+    };
+  }).filter(stroke => stroke.points.length >= 2);
 }
 
 function renderCreateDraw() {
@@ -1089,48 +1207,112 @@ function renderCreateDraw() {
       <input class="rg-input" id="rg-draw-hint" maxlength="100" placeholder="Ej. Animal doméstico">
       <div class="rg-canvas-wrap"><canvas id="rg-draw-canvas" width="720" height="460"></canvas></div>
       <div class="rg-colors">
-        <button class="rg-color selected" data-color="#29202d" style="background:#29202d" type="button"></button>
-        <button class="rg-color" data-color="#d84b91" style="background:#d84b91" type="button"></button>
-        <button class="rg-color" data-color="#4777c8" style="background:#4777c8" type="button"></button>
-        <button class="rg-color" data-color="#35a77b" style="background:#35a77b" type="button"></button>
-        <button class="rg-color" data-color="#f0a13d" style="background:#f0a13d" type="button"></button>
-        <button class="rg-color" data-color="#fff" style="background:#fff;border:1px solid #aaa" type="button" title="Borrador"></button>
-        <button id="rg-clear-canvas" class="rg-btn secondary" type="button">Borrar</button>
+        <button class="rg-color selected" data-color="#29202d" style="background:#29202d" type="button" aria-label="Negro"></button>
+        <button class="rg-color" data-color="#d84b91" style="background:#d84b91" type="button" aria-label="Rosa"></button>
+        <button class="rg-color" data-color="#4777c8" style="background:#4777c8" type="button" aria-label="Azul"></button>
+        <button class="rg-color" data-color="#35a77b" style="background:#35a77b" type="button" aria-label="Verde"></button>
+        <button class="rg-color" data-color="#f0a13d" style="background:#f0a13d" type="button" aria-label="Naranja"></button>
+        <button class="rg-color" data-color="#fff" style="background:#fff;border:1px solid #aaa" type="button" aria-label="Blanco"></button>
+      </div>
+      <div class="rg-draw-tools">
+        <label>Herramienta
+          <select id="rg-draw-tool" class="rg-select">
+            <option value="brush">Pincel</option>
+            <option value="eraser">Borrador</option>
+            <option value="line">Línea recta</option>
+            <option value="circle">Círculo / óvalo</option>
+            <option value="rect">Rectángulo</option>
+            <option value="closed">Forma libre cerrada</option>
+          </select>
+        </label>
+        <label>Tamaño: <output id="rg-brush-size-value">6 px</output>
+          <input id="rg-brush-size" type="range" min="2" max="40" value="6" step="1">
+        </label>
+        <label class="rg-fill-option"><input id="rg-fill-shape" type="checkbox"> Rellenar figuras</label>
+      </div>
+      <div class="rg-actions">
+        <button id="rg-undo-canvas" class="rg-btn secondary" type="button">Deshacer</button>
+        <button id="rg-clear-canvas" class="rg-btn secondary" type="button">Limpiar todo</button>
       </div>
       <div class="rg-actions"><button class="rg-btn" type="submit">Enviar dibujo</button><button class="rg-btn secondary" id="rg-cancel-draw" type="button">Cancelar</button></div>
     </form>`;
   const canvas = $("rg-draw-canvas");
   drawCanvasBase(canvas);
   let color = "#29202d";
+  const sizeInput = $("rg-brush-size");
+  const sizeOutput = $("rg-brush-size-value");
+  const toolInput = $("rg-draw-tool");
+  const fillInput = $("rg-fill-shape");
+
   $("rg-create-panel").querySelectorAll(".rg-color").forEach(btn => btn.addEventListener("click", () => {
     color = btn.dataset.color;
     $("rg-create-panel").querySelectorAll(".rg-color").forEach(b => b.classList.toggle("selected", b===btn));
   }));
+
+  sizeInput.addEventListener("input", () => {
+    sizeOutput.textContent = `${sizeInput.value} px`;
+  });
+
   const point = e => {
     const r = canvas.getBoundingClientRect();
-    return [Math.round((e.clientX-r.left)*canvas.width/r.width),Math.round((e.clientY-r.top)*canvas.height/r.height)];
+    return [
+      Math.max(0, Math.min(canvas.width, Math.round((e.clientX-r.left)*canvas.width/r.width))),
+      Math.max(0, Math.min(canvas.height, Math.round((e.clientY-r.top)*canvas.height/r.height)))
+    ];
   };
+
   canvas.addEventListener("pointerdown", e => {
-    drawing = true; canvas.setPointerCapture(e.pointerId);
-    currentStroke = {color,width:10,points:[point(e)]}; currentCanvasStrokes.push(currentStroke);
+    e.preventDefault();
+    drawing = true;
+    canvas.setPointerCapture(e.pointerId);
+    const tool = toolInput.value;
+    currentStroke = {
+      color: tool === "eraser" ? "#ffffff" : color,
+      width: Number(sizeInput.value) || 6,
+      tool,
+      fill: fillInput.checked && ["circle","rect","closed"].includes(tool),
+      points: [point(e)]
+    };
+    currentCanvasStrokes.push(currentStroke);
     paintStrokes(canvas,currentCanvasStrokes);
   });
+
   canvas.addEventListener("pointermove", e => {
     if (!drawing || !currentStroke) return;
-    const p=point(e), last=currentStroke.points[currentStroke.points.length-1];
-    if (Math.abs(p[0]-last[0])+Math.abs(p[1]-last[1])>3) currentStroke.points.push(p);
+    const p = point(e);
+    const last = currentStroke.points[currentStroke.points.length-1];
+    if (["line","circle","rect"].includes(currentStroke.tool)) {
+      if (currentStroke.points.length === 1) currentStroke.points.push(p);
+      else currentStroke.points[currentStroke.points.length-1] = p;
+    } else if (Math.abs(p[0]-last[0])+Math.abs(p[1]-last[1]) > 3) {
+      currentStroke.points.push(p);
+    }
     paintStrokes(canvas,currentCanvasStrokes);
   });
-  const stop = () => {drawing=false;currentStroke=null;};
-  canvas.addEventListener("pointerup",stop); canvas.addEventListener("pointercancel",stop);
-  $("rg-clear-canvas").addEventListener("click",()=>{currentCanvasStrokes=[];drawCanvasBase(canvas);});
+
+  const stop = () => {
+    drawing = false;
+    currentStroke = null;
+    paintStrokes(canvas,currentCanvasStrokes);
+  };
+  canvas.addEventListener("pointerup",stop);
+  canvas.addEventListener("pointercancel",stop);
+
+  $("rg-undo-canvas").addEventListener("click",()=>{
+    currentCanvasStrokes.pop();
+    paintStrokes(canvas,currentCanvasStrokes);
+  });
+  $("rg-clear-canvas").addEventListener("click",()=>{
+    currentCanvasStrokes=[];
+    drawCanvasBase(canvas);
+  });
   $("rg-cancel-draw").addEventListener("click",showHomePanel);
   $("rg-draw-form").addEventListener("submit", async e => {
     e.preventDefault();
     const word=$("rg-draw-word").value.trim();
     if (!word) return;
     const pointCount=currentCanvasStrokes.reduce((n,s)=>n+s.points.length,0);
-    if (pointCount<5) return showMessage("Haz un dibujo antes de enviarlo.");
+    if (pointCount < 1) return showMessage("Haz un dibujo antes de enviarlo.");
 
     const submitButton = $("rg-draw-form")?.querySelector('button[type="submit"]');
     if (submitButton?.disabled) return;
