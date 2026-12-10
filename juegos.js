@@ -7,7 +7,7 @@
 import { getApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
-  getFirestore, collection, doc, addDoc, updateDoc, getDoc, query, where,
+  getFirestore, collection, doc, addDoc, updateDoc, getDoc, deleteDoc, query, where,
   onSnapshot, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -17,23 +17,69 @@ const db = getFirestore(app);
 const gamesRef = collection(db, "games");
 const chatMessagesRef = collection(db, "chats", "rolitas-privado", "messages");
 
+function getGameSenderName() {
+  const displayName = String(currentUser?.displayName || "").trim();
+  if (displayName) return displayName.slice(0, 60);
+
+  const emailName = String(currentUser?.email || "").split("@")[0].trim();
+  return (emailName || "Tu persona").slice(0, 60);
+}
+
 async function sendGameInviteMessage(gameId, type, hint = "") {
   if (!currentUser) throw new Error("Debes iniciar sesión para enviar una invitación.");
+
   const isHangman = type === "hangman";
-  await addDoc(chatMessagesRef, {
+  const title = isHangman ? "Desafío de ahorcado" : "Dibuja y adivina";
+
+  return addDoc(chatMessagesRef, {
     text: isHangman
       ? "🎯 Te ha enviado un desafío de ahorcado."
       : "🎨 Te ha enviado un desafío de dibujo.",
     senderUid: currentUser.uid,
-    senderName: "Usuario",
+    senderName: getGameSenderName(),
     createdAt: serverTimestamp(),
     gameInvite: {
       gameId,
       type,
-      title: isHangman ? "Desafío de ahorcado" : "Dibuja y adivina",
+      title,
       hint: String(hint || "").slice(0, 100)
     }
   });
+}
+
+// Crea la partida y publica la invitación como tarjeta interactiva en el chat.
+// Si falla el envío al chat, intenta limpiar la partida para no dejar retos huérfanos.
+async function createGameAndInvite(gameData, type, hint = "") {
+  if (!currentUser) throw new Error("Debes iniciar sesión para crear una partida.");
+
+  const gameRef = await addDoc(gamesRef, gameData);
+
+  try {
+    await sendGameInviteMessage(gameRef.id, type, hint);
+    return gameRef;
+  } catch (error) {
+    error.gameInviteFailed = true;
+    try {
+      await deleteDoc(doc(db, "games", gameRef.id));
+    } catch (cleanupError) {
+      console.warn("No se pudo limpiar la partida sin invitación:", cleanupError);
+    }
+    throw error;
+  }
+}
+
+function describeGameError(error, fallback) {
+  console.error(fallback, error);
+  if (error?.gameInviteFailed) {
+    return "La partida no se pudo enviar al chat. Revisa los permisos de creación de mensajes en Firestore.";
+  }
+  if (error?.code === "permission-denied") {
+    return "Firebase rechazó la operación. Revisa las reglas de Firestore para la colección games y el chat.";
+  }
+  if (error?.code === "resource-exhausted" || error?.code === "invalid-argument") {
+    return "El dibujo o los datos superan el tamaño permitido. Intenta con un dibujo más sencillo.";
+  }
+  return `${fallback} (${error?.code || error?.message || "error desconocido"}).`;
 }
 
 let currentUser = null;
@@ -326,7 +372,17 @@ const styles = `
 
 /* Formularios y dibujo */
 #rolitas-games-screen .rg-game-panel {
-  padding: 18px 0 24px !important;
+  padding: 24px 0 32px !important;
+}
+
+#rolitas-games-screen .rg-canvas-wrap {
+  margin: 12px 0 14px !important;
+  border-radius: 18px !important;
+  box-shadow: 0 12px 28px rgba(0,0,0,.22), 0 1px 0 rgba(255,255,255,.12) inset !important;
+}
+
+#rolitas-games-screen .rg-canvas-wrap canvas {
+  border-radius: 17px !important;
 }
 
 #rolitas-games-screen .rg-form {
@@ -657,7 +713,7 @@ if (!appGrid || !phoneScreen) {
         <button class="rg-tab" data-rg-tab="mine">Mis partidas</button>
       </div>
       <div class="rg-card">
-        <div class="rg-row"><h4>🎯 Ahorcado</h4><span class="rg-tag">POR TURNOS</span></div>
+        <div class="rg-row"><h4>🎯 Ahorcado</h4><span class="rg-tag">2 JUGADORES</span></div>
         <p class="rg-muted">Elige una palabra y una pista. La otra persona intenta descubrirla letra por letra.</p>
         <div class="rg-actions">
           <button class="rg-btn" id="rg-new-hangman">Crear desafío online</button>
@@ -665,7 +721,7 @@ if (!appGrid || !phoneScreen) {
         </div>
       </div>
       <div class="rg-card">
-        <div class="rg-row"><h4>🎨 Dibuja y adivina</h4><span class="rg-tag">POR TURNOS</span></div>
+        <div class="rg-row"><h4>🎨 Dibuja y adivina</h4><span class="rg-tag">2 JUGADORES</span></div>
         <p class="rg-muted">Dibuja una palabra secreta y envía el reto. La otra persona tendrá que adivinar.</p>
         <div class="rg-actions">
           <button class="rg-btn" id="rg-new-draw">Crear desafío online</button>
@@ -959,17 +1015,16 @@ async function createHangman() {
   if (word.length > 32) return showMessage("La palabra o frase puede tener máximo 32 caracteres.");
   const cleanWord = word.toLocaleUpperCase("es-CO");
   try {
-    const ref = await addDoc(gamesRef, {
+    await createGameAndInvite({
       type:"hangman", creatorUid:currentUser.uid, players:[currentUser.uid],
       opponentUid:null, status:"open", word:cleanWord, hint:hint.slice(0,100),
       guessedLetters:[], mistakes:0, maxMistakes:6, winnerUid:null,
       createdAt:serverTimestamp(), updatedAt:serverTimestamp()
-    });
-    await sendGameInviteMessage(ref.id, "hangman", hint);
+    }, "hangman", hint);
     showMessage("¡Desafío enviado al chat! La otra persona puede tocar «Jugar ahora».");
     showHomePanel();
   } catch (err) {
-    console.error(err); showMessage("No se pudo crear el desafío. Revisa las reglas de Firestore.");
+    showMessage(describeGameError(err, "No se pudo crear el desafío"));
   }
 }
 
@@ -1004,6 +1059,24 @@ function paintStrokes(canvas, strokes) {
     ctx.stroke();
   });
 }
+function compactCanvasStrokes(strokes, maxPoints = 1800) {
+  const total = strokes.reduce((sum, stroke) => sum + (stroke.points?.length || 0), 0);
+  if (total <= maxPoints) return strokes;
+
+  const stride = Math.ceil(total / maxPoints);
+  return strokes
+    .map(stroke => {
+      const points = stroke.points || [];
+      if (points.length <= 2) return { ...stroke, points };
+
+      const reduced = points.filter((point, index) =>
+        index === 0 || index === points.length - 1 || index % stride === 0
+      );
+      return { ...stroke, points: reduced };
+    })
+    .filter(stroke => stroke.points?.length);
+}
+
 function renderCreateDraw() {
   showPanel("rg-create-panel");
   currentCanvasStrokes = [];
@@ -1058,19 +1131,33 @@ function renderCreateDraw() {
     if (!word) return;
     const pointCount=currentCanvasStrokes.reduce((n,s)=>n+s.points.length,0);
     if (pointCount<5) return showMessage("Haz un dibujo antes de enviarlo.");
-    if (pointCount>3500) return showMessage("El dibujo tiene demasiados trazos. Simplifícalo un poco.");
+
+    const submitButton = $("rg-draw-form")?.querySelector('button[type="submit"]');
+    if (submitButton?.disabled) return;
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Enviando...";
+    }
+
     try {
-      const ref = await addDoc(gamesRef,{
+      const compactStrokes = compactCanvasStrokes(currentCanvasStrokes);
+      await createGameAndInvite({
         type:"draw",creatorUid:currentUser.uid,players:[currentUser.uid],
         opponentUid:null,status:"open",word:word.toLocaleUpperCase("es-CO"),
         hint:$("rg-draw-hint").value.trim().slice(0,100),
-        strokes:currentCanvasStrokes,guesses:[],winnerUid:null,
+        strokes:compactStrokes,guesses:[],winnerUid:null,
         createdAt:serverTimestamp(),updatedAt:serverTimestamp()
-      });
-      await sendGameInviteMessage(ref.id, "draw", $("rg-draw-hint").value.trim());
-      showMessage("¡Desafío enviado al chat! La otra persona puede tocar «Jugar ahora».");
+      }, "draw", $("rg-draw-hint").value.trim());
+
+      showMessage("¡Dibujo enviado al chat! La otra persona puede tocar «Jugar ahora» para adivinarlo.");
       showHomePanel();
-    } catch(err) {console.error(err);showMessage("No se pudo guardar el dibujo. Prueba con un dibujo más sencillo.");}
+    } catch(err) {
+      showMessage(describeGameError(err, "No se pudo enviar el dibujo"));
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = "Enviar dibujo";
+      }
+    }
   });
 }
 
