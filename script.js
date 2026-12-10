@@ -909,10 +909,6 @@ const currentTrack = new Audio();
 currentTrack.preload = "metadata";
 currentTrack.volume = 1;
 
-let audioContext = null;
-let trackSource = null;
-let gainNode = null;
-
 let trackIndex = 0;
 
 let isPlaying = false;
@@ -974,33 +970,14 @@ const musicList = [
 
 /* 13. AUDIO Y VOLUMEN */
 
+/*
+ * Reproducción directa mediante HTMLAudioElement.
+ * No se conecta a AudioContext: un contexto Web Audio suspendido por Android
+ * puede dejar el audio en silencio al bloquear la pantalla.
+ */
 function prepareAudioBoost() {
-  if (gainNode) return;
-
-  const AudioContextClass =
-    window.AudioContext || window.webkitAudioContext;
-
-  if (!AudioContextClass) return;
-
-  try {
-    audioContext = new AudioContextClass();
-
-    trackSource = audioContext.createMediaElementSource(currentTrack);
-
-    gainNode = audioContext.createGain();
-
-    trackSource.connect(gainNode);
-    gainNode.connect(audioContext.destination);
-
-    setVolume();
-
-  } catch (error) {
-    console.warn("Audio Boost no disponible:", error);
-
-    audioContext = null;
-    trackSource = null;
-    gainNode = null;
-  }
+  // Se conserva la función para compatibilidad, pero ya no crea AudioContext.
+  return;
 }
 
 function setVolume() {
@@ -1008,15 +985,122 @@ function setVolume() {
     ? clamp(Number(volumeSlider.value), 0, 100) / 100
     : 0.75;
 
-  if (gainNode) {
-    gainNode.gain.value = value * 1.15;
-    currentTrack.volume = 1;
-  } else {
-    currentTrack.volume = value;
-  }
+  currentTrack.volume = value;
+  currentTrack.muted = value === 0;
 }
 
 volumeSlider?.addEventListener("input", setVolume);
+
+
+/* 13.1 METADATOS Y CONTROLES DE PANTALLA BLOQUEADA */
+
+const mediaSession = "mediaSession" in navigator
+  ? navigator.mediaSession
+  : null;
+
+function updateMediaSession(track = musicList[trackIndex]) {
+  if (!mediaSession || !track) return;
+
+  try {
+    if ("MediaMetadata" in window) {
+      const artworkUrl = new URL(track.img, document.baseURI).href;
+
+      mediaSession.metadata = new MediaMetadata({
+        title: track.name,
+        artist: track.artist,
+        album: "Nuestras Rolitas",
+        artwork: [
+          { src: artworkUrl, sizes: "96x96", type: "image/jpeg" },
+          { src: artworkUrl, sizes: "128x128", type: "image/jpeg" },
+          { src: artworkUrl, sizes: "192x192", type: "image/jpeg" },
+          { src: artworkUrl, sizes: "256x256", type: "image/jpeg" },
+          { src: artworkUrl, sizes: "384x384", type: "image/jpeg" },
+          { src: artworkUrl, sizes: "512x512", type: "image/jpeg" }
+        ]
+      });
+    }
+  } catch (error) {
+    console.warn("No se pudieron actualizar los metadatos multimedia:", error);
+  }
+
+  updateMediaPosition();
+}
+
+function updateMediaPlaybackState() {
+  if (!mediaSession) return;
+
+  try {
+    mediaSession.playbackState = currentTrack.paused ? "paused" : "playing";
+  } catch (error) {
+    console.warn("No se pudo actualizar el estado multimedia:", error);
+  }
+}
+
+function updateMediaPosition() {
+  if (!mediaSession || typeof mediaSession.setPositionState !== "function") {
+    return;
+  }
+
+  const duration = currentTrack.duration;
+  if (!Number.isFinite(duration) || duration <= 0) return;
+
+  try {
+    mediaSession.setPositionState({
+      duration,
+      playbackRate: currentTrack.playbackRate || 1,
+      position: clamp(currentTrack.currentTime || 0, 0, duration)
+    });
+  } catch (error) {
+    // Algunos navegadores rechazan temporalmente el estado de posición.
+  }
+}
+
+function setupMediaSession() {
+  if (!mediaSession || typeof mediaSession.setActionHandler !== "function") {
+    return;
+  }
+
+  const handlers = {
+    play: () => playTrack(),
+    pause: () => pauseTrack(),
+    previoustrack: () => previousTrack(),
+    nexttrack: () => nextTrack(),
+    seekto: event => {
+      if (!Number.isFinite(currentTrack.duration) ||
+          !Number.isFinite(event.seekTime)) return;
+
+      currentTrack.currentTime = clamp(event.seekTime, 0, currentTrack.duration);
+      updateProgress();
+      updateMediaPosition();
+    },
+    seekbackward: event => {
+      const offset = Number.isFinite(event.seekOffset) ? event.seekOffset : 10;
+      currentTrack.currentTime = Math.max(0, currentTrack.currentTime - offset);
+      updateProgress();
+      updateMediaPosition();
+    },
+    seekforward: event => {
+      const offset = Number.isFinite(event.seekOffset) ? event.seekOffset : 10;
+      const duration = Number.isFinite(currentTrack.duration)
+        ? currentTrack.duration
+        : currentTrack.currentTime + offset;
+
+      currentTrack.currentTime = Math.min(duration, currentTrack.currentTime + offset);
+      updateProgress();
+      updateMediaPosition();
+    }
+  };
+
+  Object.entries(handlers).forEach(([action, handler]) => {
+    try {
+      mediaSession.setActionHandler(action, handler);
+    } catch (error) {
+      // Acción no soportada por este navegador.
+    }
+  });
+}
+
+setupMediaSession();
 
 
 /* 14. TEMAS DINÁMICOS */
@@ -1109,6 +1193,8 @@ function seekTo() {
 
   currentTrack.currentTime =
     currentTrack.duration * (Number(seekSlider.value) / 100);
+
+  updateMediaPosition();
 }
 
 
@@ -1156,6 +1242,8 @@ function loadTrack(index) {
 
   applyTrackTheme(track);
   updatePlayButton();
+  updateMediaSession(track);
+  updateMediaPlaybackState();
 }
 
 
@@ -1163,36 +1251,34 @@ function loadTrack(index) {
 
 async function playTrack() {
   try {
-    prepareAudioBoost();
-
-    if (audioContext?.state === "suspended") {
-      await audioContext.resume();
-    }
-
+    // HTMLAudioElement reproduce directamente; no depende de AudioContext.
+    setVolume();
     await currentTrack.play();
 
     isPlaying = true;
-
     applyTrackTheme(musicList[trackIndex]);
     updatePlayButton();
+    updateMediaSession(musicList[trackIndex]);
+    updateMediaPlaybackState();
 
   } catch (error) {
     isPlaying = false;
     updatePlayButton();
+    updateMediaPlaybackState();
 
     console.warn(
-      "No se pudo reproducir. Revisa la ruta del archivo:",
+      "No se pudo reproducir. Revisa la ruta del archivo y los permisos del navegador:",
       musicList[trackIndex]?.music,
       error
     );
   }
 }
-
 function pauseTrack() {
   currentTrack.pause();
 
   isPlaying = false;
   updatePlayButton();
+  updateMediaPlaybackState();
 }
 
 function playPauseTrack() {
@@ -1265,18 +1351,28 @@ repeatButton?.addEventListener("click", toggleRepeat);
 
 seekSlider?.addEventListener("input", seekTo);
 
-currentTrack.addEventListener("timeupdate", updateProgress);
+currentTrack.addEventListener("timeupdate", () => {
+  updateProgress();
+  updateMediaPosition();
+});
 
-currentTrack.addEventListener("loadedmetadata", updateProgress);
+currentTrack.addEventListener("loadedmetadata", () => {
+  updateProgress();
+  updateMediaPosition();
+  updateMediaSession(musicList[trackIndex]);
+});
 
 currentTrack.addEventListener("play", () => {
   isPlaying = true;
   updatePlayButton();
+  updateMediaPlaybackState();
+  updateMediaSession(musicList[trackIndex]);
 });
 
 currentTrack.addEventListener("pause", () => {
   isPlaying = false;
   updatePlayButton();
+  updateMediaPlaybackState();
 });
 
 currentTrack.addEventListener("ended", () => {
@@ -1342,6 +1438,7 @@ function initializePhone() {
   showScreen("home");
 
   loadTrack(0);
+  setupMediaSession();
 
   updateModeButtons();
 
