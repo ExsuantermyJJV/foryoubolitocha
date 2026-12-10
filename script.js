@@ -1533,6 +1533,7 @@ currentTrack.addEventListener("error", () => {
 
   let jamUser = firebase()?.auth?.currentUser || null;
   let jamActive = false;
+  let jamIsOwner = false;
   let jamApplyingRemote = false;
   let stopJamListener = null;
   let stopRoomMonitor = null;
@@ -1569,6 +1570,7 @@ currentTrack.addEventListener("error", () => {
     </span>
     <span class="jam-actions">
       <button type="button" id="rolitas-jam-start">Iniciar / unirme</button>
+      <button type="button" id="rolitas-jam-invite" class="secondary" hidden>Invitar</button>
       <button type="button" id="rolitas-jam-leave" class="secondary" hidden>Salir</button>
     </span>`;
   playerCard.appendChild(panel);
@@ -1576,6 +1578,7 @@ currentTrack.addEventListener("error", () => {
   const status = panel.querySelector("#rolitas-jam-status");
   const startButton = panel.querySelector("#rolitas-jam-start");
   const leaveButton = panel.querySelector("#rolitas-jam-leave");
+  const inviteButton = panel.querySelector("#rolitas-jam-invite");
   const liveIndicator = panel.querySelector("#rolitas-jam-live");
 
   function startPositionSync() {
@@ -1589,6 +1592,8 @@ currentTrack.addEventListener("error", () => {
     jamActive = active;
     liveIndicator.hidden = !active;
     leaveButton.hidden = !active;
+    inviteButton.hidden = !active || !jamIsOwner;
+    leaveButton.textContent = jamIsOwner ? "Cancelar Jam" : "Salir";
     startButton.hidden = active;
     if (message) status.textContent = message;
     if (active) startPositionSync();
@@ -1618,6 +1623,8 @@ currentTrack.addEventListener("error", () => {
         if (jamActive) return;
 
         if (!snapshot.exists() || snapshot.data()?.active === false) {
+          jamIsOwner = false;
+          inviteButton.hidden = true;
           liveIndicator.hidden = true;
           startButton.hidden = false;
           startButton.textContent = "Iniciar Jam";
@@ -1627,6 +1634,8 @@ currentTrack.addEventListener("error", () => {
 
         const room = snapshot.data();
         const isOwner = room.ownerUid === jamUser.uid;
+        jamIsOwner = isOwner;
+        inviteButton.hidden = true;
         liveIndicator.hidden = false;
         startButton.hidden = false;
         startButton.textContent = isOwner ? "VOLVER AL JAM" : "UNIRSE AL JAM";
@@ -1729,11 +1738,13 @@ currentTrack.addEventListener("error", () => {
       }
       const data = snapshot.data();
       if (data.active === false) {
+        jamIsOwner = false;
         setJamUi(false, "La sesión terminó.");
         stopJamListener?.();
         stopJamListener = null;
         return;
       }
+      jamIsOwner = data.ownerUid === jamUser?.uid;
       setJamUi(true, `Escuchando · ${musicList[data.trackIndex]?.name || "Preparando música"}`);
       const updateId = `${data.updatedBy || ""}:${data.updatedAt?.toMillis?.() || data.position}:${data.trackIndex}:${data.isPlaying}`;
       applyRemoteState(data, updateId);
@@ -1822,6 +1833,7 @@ currentTrack.addEventListener("error", () => {
         }
       }
 
+      jamIsOwner = roomData?.ownerUid === jamUser.uid || isNewRoom;
       lastRemoteUpdate = "";
       subscribeToJam();
       if (!isNewRoom) {
@@ -1839,18 +1851,62 @@ currentTrack.addEventListener("error", () => {
     }
   }
 
-  function leaveJam() {
-    if (stopJamListener) stopJamListener();
-    stopJamListener = null;
-    if (jamSyncTimer) clearInterval(jamSyncTimer);
-    jamSyncTimer = null;
-    setJamUi(false, "Jam desconectado · tu música sigue normalmente.");
-    lastRemoteUpdate = "";
-    startRoomMonitor();
+  async function leaveJam() {
+    const fb = firebase();
+    const shouldCancelRoom = jamIsOwner && jamActive;
+
+    leaveButton.disabled = true;
+    try {
+      // El propietario cancela la sesión compartida para ambos.
+      // Un invitado solamente sale de su conexión local.
+      if (shouldCancelRoom && fb?.updateDoc) {
+        await fb.updateDoc(getRoomRef(), {
+          active: false,
+          endedBy: jamUser?.uid || "",
+          endedAt: fb.serverTimestamp(),
+          isPlaying: false,
+          updatedBy: jamUser?.uid || "",
+          updatedAt: fb.serverTimestamp()
+        });
+      }
+
+      if (stopJamListener) stopJamListener();
+      stopJamListener = null;
+      if (jamSyncTimer) clearInterval(jamSyncTimer);
+      jamSyncTimer = null;
+      jamActive = false;
+      jamIsOwner = false;
+      setJamUi(false, shouldCancelRoom
+        ? "Jam cancelado para ambos. Puedes iniciar otra sesión cuando quieras."
+        : "Saliste del Jam · la sesión sigue activa para la otra persona.");
+      lastRemoteUpdate = "";
+      startRoomMonitor();
+    } catch (error) {
+      console.error("Jam: no se pudo cancelar la sesión.", error);
+      status.textContent = "No se pudo cancelar el Jam. Revisa los permisos de Firestore.";
+    } finally {
+      leaveButton.disabled = false;
+    }
+  }
+
+  async function resendJamInvitation() {
+    const fb = firebase();
+    if (!jamActive || !jamIsOwner || !jamUser) return;
+    inviteButton.disabled = true;
+    try {
+      await sendJamChatInvitation(fb);
+      status.textContent = "Invitación enviada nuevamente al chat.";
+    } catch (error) {
+      console.error("Jam: no se pudo reenviar la invitación.", error);
+      status.textContent = "No se pudo enviar la invitación. Revisa los permisos del chat.";
+    } finally {
+      inviteButton.disabled = false;
+    }
   }
 
   startButton.addEventListener("click", startOrJoinJam);
   leaveButton.addEventListener("click", leaveJam);
+  inviteButton.addEventListener("click", resendJamInvitation);
 
   // El botón UNIRSE de la tarjeta del chat abre Música y conecta al Jam.
   window.addEventListener("rolitas:join-jam", () => {
@@ -1892,7 +1948,10 @@ currentTrack.addEventListener("error", () => {
     if (!jamUser) {
       if (stopRoomMonitor) stopRoomMonitor();
       stopRoomMonitor = null;
-      leaveJam();
+      if (stopJamListener) stopJamListener();
+      stopJamListener = null;
+      jamIsOwner = false;
+      setJamUi(false, "Inicia sesión para usar Escuchar juntos.");
     } else if (!jamActive) {
       status.textContent = "Buscando si hay un Jam activo…";
       startRoomMonitor();
