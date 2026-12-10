@@ -55,8 +55,8 @@ async function createGameAndInvite(gameData, type, hint = "") {
   const gameRef = await addDoc(gamesRef, gameData);
 
   try {
-    await sendGameInviteMessage(gameRef.id, type, hint);
-    return gameRef;
+    const messageRef = await sendGameInviteMessage(gameRef.id, type, hint);
+    return { gameRef, messageId: messageRef.id };
   } catch (error) {
     error.gameInviteFailed = true;
     try {
@@ -66,6 +66,71 @@ async function createGameAndInvite(gameData, type, hint = "") {
     }
     throw error;
   }
+}
+
+// Abre Mensajes y lleva al mensaje exacto que contiene la invitación.
+async function openChatAtMessage(messageId) {
+  if (!messageId) {
+    window.openRolitasApp?.("messages");
+    return;
+  }
+
+  // Usa la navegación central del teléfono para conservar su historial.
+  if (typeof window.openRolitasApp === "function") {
+    window.openRolitasApp("messages");
+  } else {
+    document.querySelector('[data-open-app="messages"]')?.click();
+  }
+
+  const messagesBox = document.getElementById("chat-messages");
+  if (!messagesBox) return;
+
+  const findBubble = () => {
+    const bubble = messagesBox.querySelector(
+      `[data-message-id="${CSS.escape(messageId)}"]`
+    );
+    if (!bubble) return false;
+
+    bubble.scrollIntoView({ behavior: "smooth", block: "center" });
+    bubble.classList.add("chat-reply-target-highlight");
+
+    window.setTimeout(() => {
+      bubble.classList.remove("chat-reply-target-highlight");
+    }, 3500);
+
+    return true;
+  };
+
+  // Puede que el listener de Firestore aún no haya pintado el mensaje.
+  if (findBubble()) return;
+
+  await new Promise(resolve => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      observer.disconnect();
+      window.clearTimeout(timeoutId);
+      resolve();
+    };
+
+    const observer = new MutationObserver(() => {
+      if (findBubble()) finish();
+    });
+
+    observer.observe(messagesBox, { childList: true, subtree: true });
+
+    const timeoutId = window.setTimeout(() => {
+      // Si el mensaje tarda o el historial está cargando, al menos deja
+      // abierta la conversación en el mensaje más reciente.
+      messagesBox.scrollTop = messagesBox.scrollHeight;
+      finish();
+    }, 10000);
+
+    // Cubre el caso en que el mensaje apareció entre la primera búsqueda
+    // y la activación del MutationObserver.
+    if (findBubble()) finish();
+  });
 }
 
 function describeGameError(error, fallback) {
@@ -1055,14 +1120,14 @@ async function createHangman() {
   if (word.length > 32) return showMessage("La palabra o frase puede tener máximo 32 caracteres.");
   const cleanWord = word.toLocaleUpperCase("es-CO");
   try {
-    await createGameAndInvite({
+    const created = await createGameAndInvite({
       type:"hangman", creatorUid:currentUser.uid, players:[currentUser.uid],
       opponentUid:null, status:"open", word:cleanWord, hint:hint.slice(0,100),
       guessedLetters:[], mistakes:0, maxMistakes:6, winnerUid:null,
       createdAt:serverTimestamp(), updatedAt:serverTimestamp()
     }, "hangman", hint);
-    showMessage("¡Desafío enviado al chat! La otra persona puede tocar «Jugar ahora».");
-    showHomePanel();
+    showMessage("¡Desafío enviado al chat!");
+    await openChatAtMessage(created.messageId);
   } catch (err) {
     showMessage(describeGameError(err, "No se pudo crear el desafío"));
   }
@@ -1323,7 +1388,7 @@ function renderCreateDraw() {
 
     try {
       const compactStrokes = compactCanvasStrokes(currentCanvasStrokes);
-      await createGameAndInvite({
+      const created = await createGameAndInvite({
         type:"draw",creatorUid:currentUser.uid,players:[currentUser.uid],
         opponentUid:null,status:"open",word:word.toLocaleUpperCase("es-CO"),
         hint:$("rg-draw-hint").value.trim().slice(0,100),
@@ -1331,8 +1396,8 @@ function renderCreateDraw() {
         createdAt:serverTimestamp(),updatedAt:serverTimestamp()
       }, "draw", $("rg-draw-hint").value.trim());
 
-      showMessage("¡Dibujo enviado al chat! La otra persona puede tocar «Jugar ahora» para adivinarlo.");
-      showHomePanel();
+      showMessage("¡Dibujo enviado al chat!");
+      await openChatAtMessage(created.messageId);
     } catch(err) {
       showMessage(describeGameError(err, "No se pudo enviar el dibujo"));
       if (submitButton) {
