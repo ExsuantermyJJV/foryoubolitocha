@@ -2032,6 +2032,10 @@ function renderMessages(docs, { initial = false } = {}) {
 
   const screenVisible = isChatScreenVisible();
 
+  // Construir la actualización fuera del chat visible y reconciliar por ID.
+  // Así no se vacía toda la conversación en cada snapshot de Firestore.
+  const renderTarget = document.createElement("div");
+
   const wasNearBottom = screenVisible ? isNearChatBottom() : false;
 
   const anchor = (!initial && screenVisible) ? getVisibleMessageAnchor() : null;
@@ -2048,8 +2052,6 @@ function renderMessages(docs, { initial = false } = {}) {
 
   }
 
-  messagesBox.replaceChildren();
-
   if (!docs.length) {
 
     const empty = document.createElement("p");
@@ -2060,7 +2062,7 @@ function renderMessages(docs, { initial = false } = {}) {
 
       "Todavía no hay mensajes. Puedes iniciar la conversación. 💗";
 
-    messagesBox.appendChild(empty);
+    messagesBox.replaceChildren(empty);
 
     if (screenVisible) scrollChatTo(0);
 
@@ -2089,6 +2091,19 @@ function renderMessages(docs, { initial = false } = {}) {
     }`;
 
     bubble.dataset.messageId = item.id;
+    bubble.dataset.renderSignature = JSON.stringify({
+      text: data.text || "",
+      senderUid: data.senderUid || "",
+      senderName: data.senderName || "",
+      createdAt: getTimestampMillis(data.createdAt),
+      readAt: getTimestampMillis(data.readAt),
+      deliveredAt: getTimestampMillis(data.deliveredAt),
+      attachment: data.attachment || null,
+      gameInvite: data.gameInvite || null,
+      replyTo: data.replyTo || null,
+      reactions: data.reactions || null,
+      pending: Boolean(item.metadata?.hasPendingWrites)
+    });
 
     if (data.replyTo && typeof data.replyTo === "object") {
 
@@ -2421,14 +2436,60 @@ function renderMessages(docs, { initial = false } = {}) {
 
       unreadDivider.textContent = "MENSAJES SIN LEER";
 
-      messagesBox.appendChild(unreadDivider);
+      unreadDivider.dataset.renderKey = "unread-divider";
+      renderTarget.appendChild(unreadDivider);
 
       bubble.classList.add("chat-first-unread");
 
     }
 
-    messagesBox.appendChild(bubble);
+    renderTarget.appendChild(bubble);
 
+  }
+
+  // Mantener en el DOM las burbujas que no cambiaron. Solo se reemplazan
+  // mensajes nuevos o mensajes cuyo contenido/estado realmente se modificó.
+  const existingById = new Map();
+  for (const child of Array.from(messagesBox.children)) {
+    const key = child.dataset.messageId
+      ? `message:${child.dataset.messageId}`
+      : child.dataset.renderKey
+        ? `key:${child.dataset.renderKey}`
+        : null;
+    if (key) existingById.set(key, child);
+  }
+
+  const desiredNodes = Array.from(renderTarget.children).map((newNode) => {
+    const key = newNode.dataset.messageId
+      ? `message:${newNode.dataset.messageId}`
+      : newNode.dataset.renderKey
+        ? `key:${newNode.dataset.renderKey}`
+        : null;
+    const oldNode = key ? existingById.get(key) : null;
+
+    if (
+      oldNode &&
+      oldNode.dataset.renderSignature === newNode.dataset.renderSignature
+    ) {
+      existingById.delete(key);
+      return oldNode;
+    }
+
+    if (key) existingById.delete(key);
+    return newNode;
+  });
+
+  // Reordenar sin vaciar el contenedor: el navegador conserva las burbujas
+  // existentes y no produce el parpadeo de replaceChildren() en cada envío.
+  desiredNodes.forEach((node, index) => {
+    const currentAtIndex = messagesBox.children[index] || null;
+    if (currentAtIndex !== node) {
+      messagesBox.insertBefore(node, currentAtIndex);
+    }
+  });
+
+  while (messagesBox.children.length > desiredNodes.length) {
+    messagesBox.lastElementChild.remove();
   }
 
   // No medir ni desplazar elementos mientras la pantalla está oculta.
