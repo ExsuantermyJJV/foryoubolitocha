@@ -560,6 +560,36 @@ function installMessageStatusStyles() {
 
     }
 
+    #chat-messages .chat-bubble--mine .chat-bubble-meta .chat-message-status.is-pending {
+
+      color: #ad83a0 !important;
+
+      font-size: 13px !important;
+
+      letter-spacing: 0 !important;
+
+      animation: rolitasPendingPulse 1.15s ease-in-out infinite;
+
+    }
+
+    @keyframes rolitasPendingPulse {
+
+      0%, 100% { opacity: .55; }
+
+      50% { opacity: 1; }
+
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+
+      #chat-messages .chat-bubble--mine .chat-bubble-meta .chat-message-status.is-pending {
+
+        animation: none;
+
+      }
+
+    }
+
   `;
 
   document.head.appendChild(style);
@@ -2228,7 +2258,20 @@ function renderMessages(docs, { initial = false } = {}) {
 
       checks.setAttribute("aria-live", "polite");
 
-      if (data.readAt) {
+      // Firestore marca hasPendingWrites mientras el mensaje todavía
+      // está pendiente de confirmación del servidor. La burbuja ya se
+      // muestra localmente, pero el indicador deja claro que sigue enviándose.
+      if (item.metadata?.hasPendingWrites) {
+
+        checks.textContent = "◷";
+
+        checks.classList.add("is-pending");
+
+        checks.setAttribute("aria-label", "Enviando");
+
+        checks.title = "Enviando a Firebase";
+
+      } else if (data.readAt) {
 
         checks.textContent = "✓✓";
 
@@ -2737,6 +2780,8 @@ function startMessagesListener(user) {
 
     recentMessages,
 
+    { includeMetadataChanges: true },
+
     (snapshot) => {
 
       if (currentUser?.uid !== user.uid) return;
@@ -3146,19 +3191,122 @@ sendForm?.addEventListener("submit", async (event) => {
 
   if (!text && selectedFiles.length === 0) return;
 
+  if (sendError) sendError.textContent = "";
+
+  // TEXTO SIN ARCHIVOS: envío optimista.
+  // Firestore actualiza primero su caché local y onSnapshot dibuja la
+  // burbuja con hasPendingWrites=true, sin esperar la respuesta del servidor.
+  if (selectedFiles.length === 0) {
+
+    const sendingUser = currentUser;
+
+    const replySnapshot = replyingTo ? { ...replyingTo } : null;
+
+    const messageData = {
+
+      text,
+
+      senderUid: sendingUser.uid,
+
+      senderName: "Usuario",
+
+      createdAt: serverTimestamp(),
+
+      ...(replySnapshot ? { replyTo: replySnapshot } : {})
+
+    };
+
+    // Vaciar el compositor inmediatamente.
+    if (messageInput) messageInput.value = "";
+
+    clearReplyTarget();
+
+    if (sendError) sendError.textContent = "";
+
+    messageInput?.focus();
+
+    try {
+
+      // No usar await: el mensaje aparece desde la caché local de Firestore.
+      const sendPromise = addDoc(messagesRef, messageData);
+
+      sendPromise.catch((error) => {
+
+        console.error("Firebase rechazó el mensaje:", error);
+
+        if (currentUser?.uid === sendingUser.uid && sendError) {
+
+          sendError.textContent =
+            error.code === "permission-denied"
+              ? "Firebase rechazó el mensaje por las reglas de Firestore."
+              : `No se pudo enviar el mensaje. ${error.message || "Comprueba tu conexión."}`;
+
+        }
+
+      });
+
+    } catch (error) {
+
+      console.error("No se pudo iniciar el envío del mensaje:", error);
+
+      if (sendError) {
+
+        sendError.textContent = `No se pudo enviar el mensaje. ${error.message || "Inténtalo de nuevo."}`;
+
+      }
+
+    }
+
+    return;
+
+  }
+
+  // ARCHIVOS: se conserva la subida a Storage antes de guardar su URL.
   if (sendButton) sendButton.disabled = true;
 
   if (attachmentButton) attachmentButton.disabled = true;
 
-  if (sendError) sendError.textContent = "";
-
   try {
 
-    if (selectedFiles.length === 0) {
+    for (let index = 0; index < selectedFiles.length; index++) {
+
+      const file = selectedFiles[index];
+
+      const safeName = file.name.replace(/[\\/:*?"<>|]/g, "_");
+
+      const uniqueName = `${Date.now()}_${crypto.randomUUID()}_${safeName}`;
+
+      const path = `chat-media/${currentUser.uid}/${uniqueName}`;
+
+      const fileRef = storageRef(storage, path);
+
+      if (sendError) {
+
+        sendError.textContent = `Subiendo ${index + 1} de ${selectedFiles.length}: ${file.name}`;
+
+      }
+
+      const metadata = {
+
+        contentType: file.type || "application/octet-stream",
+
+        customMetadata: {
+
+          originalName: file.name,
+
+          ownerUid: currentUser.uid
+
+        }
+
+      };
+
+      await uploadBytes(fileRef, file, metadata);
+
+      const downloadURL = await getDownloadURL(fileRef);
 
       await addDoc(messagesRef, {
 
-        text,
+        text: index === 0 ? text : "",
 
         senderUid: currentUser.uid,
 
@@ -3166,77 +3314,23 @@ sendForm?.addEventListener("submit", async (event) => {
 
         createdAt: serverTimestamp(),
 
-        ...(replyingTo ? { replyTo: { ...replyingTo } } : {})
+        attachment: {
 
-      });
-
-    } else {
-
-      for (let index = 0; index < selectedFiles.length; index++) {
-
-        const file = selectedFiles[index];
-
-        const safeName = file.name.replace(/[************\\\\\\\\\\\\\\\\\\\\\************/:*?"<>|]/g, "_");
-
-        const uniqueName = `${Date.now()}_${crypto.randomUUID()}_${safeName}`;
-
-        const path = `chat-media/${currentUser.uid}/${uniqueName}`;
-
-        const fileRef = storageRef(storage, path);
-
-        if (sendError) {
-
-          sendError.textContent = `Subiendo ${index + 1} de ${selectedFiles.length}: ${file.name}`;
-
-        }
-
-        const metadata = {
+          name: file.name,
 
           contentType: file.type || "application/octet-stream",
 
-          customMetadata: {
+          size: file.size,
 
-            originalName: file.name,
+          url: downloadURL,
 
-            ownerUid: currentUser.uid
+          storagePath: path
 
-          }
+        },
 
-        };
+        ...(index === 0 && replyingTo ? { replyTo: { ...replyingTo } } : {})
 
-        await uploadBytes(fileRef, file, metadata);
-
-        const downloadURL = await getDownloadURL(fileRef);
-
-        await addDoc(messagesRef, {
-
-          text: index === 0 ? text : "",
-
-          senderUid: currentUser.uid,
-
-          senderName: "Usuario",
-
-          createdAt: serverTimestamp(),
-
-          attachment: {
-
-            name: file.name,
-
-            contentType: file.type || "application/octet-stream",
-
-            size: file.size,
-
-            url: downloadURL,
-
-            storagePath: path
-
-          },
-
-          ...(index === 0 && replyingTo ? { replyTo: { ...replyingTo } } : {})
-
-        });
-
-      }
+      });
 
     }
 
@@ -3267,9 +3361,7 @@ sendForm?.addEventListener("submit", async (event) => {
       };
 
       sendError.textContent =
-
         messages[error.code] ||
-
         `No se pudo enviar. ${error.message || "Revisa las reglas de Firebase."}`;
 
     }
