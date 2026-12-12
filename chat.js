@@ -1478,6 +1478,32 @@ function closeReactionPickers(except = null) {
   });
 }
 
+// Cierra el menú al tocar fuera de él y de la burbuja que lo abrió.
+// Se escucha en captura para que funcione también en zonas vacías del chat,
+// el encabezado, el compositor y cualquier otra parte de la pantalla.
+document.addEventListener("pointerdown", (event) => {
+  const target = event.target;
+  const activePicker = Array.from(
+    document.querySelectorAll(".chat-reaction-picker")
+  ).find((picker) => !picker.hidden);
+
+  if (!activePicker) return;
+
+  // Tocar el propio menú no debe cerrarlo antes de ejecutar el botón.
+  if (activePicker.contains(target)) return;
+
+  // La burbuja que abrió el menú se considera parte de su superficie.
+  const anchor = activePicker._reactionAnchor;
+  if (anchor?.isConnected && anchor.contains(target)) return;
+
+  closeReactionPickers();
+}, true);
+
+// Escape también permite descartar el menú sin elegir una reacción.
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeReactionPickers();
+});
+
 async function toggleMessageReaction(messageId, emoji) {
   if (!currentUser || !messageId || !CHAT_REACTIONS.includes(emoji)) return;
   const reactionField = `reactions.${currentUser.uid}`;
