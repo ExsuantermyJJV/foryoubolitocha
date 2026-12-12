@@ -240,13 +240,6 @@ const messagesRef = collection(
 const ROLITAS_VAPID_PUBLIC_KEY =
   "BP8068dcVde_HKQaZEZLJ_hRYZY6BccsS7MFBT4foIKPHOtm4CPbeAb_jFsonoyDi-ZFp4mok6Gi3W2pWYjZedA";
 
-function urlBase64ToUint8Array(base64String) {
-  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const raw = atob(base64);
-  return Uint8Array.from([...raw].map(char => char.charCodeAt(0)));
-}
-
 async function getPushDeviceId(endpoint) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
@@ -271,12 +264,24 @@ async function saveRolitasPushSubscription(user, subscription) {
   return deviceId;
 }
 
-function setRolitasPushBannerState({ visible, message = "", success = false, busy = false } = {}) {
+function isRolitasIOS() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function isRolitasStandalone() {
+  return window.matchMedia?.("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true;
+}
+
+function setRolitasPushBannerState({ visible, message = "", success = false, busy = false, buttonText = "Activar notificaciones", description = "" } = {}) {
   const banner = document.getElementById("rolitas-push-banner");
   const feedback = document.querySelector(".rolitas-push-feedback");
   const button = document.getElementById("rolitas-push-enable");
+  const descriptionNode = document.getElementById("rolitas-push-description");
 
   if (banner) banner.hidden = !visible;
+  if (descriptionNode && description) descriptionNode.textContent = description;
   if (feedback) {
     feedback.textContent = message;
     feedback.classList.toggle("is-success", success);
@@ -284,10 +289,53 @@ function setRolitasPushBannerState({ visible, message = "", success = false, bus
   }
   if (button) {
     button.disabled = busy;
-    button.innerHTML = busy
-      ? '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Activando...'
-      : '<i class="fa-solid fa-bell" aria-hidden="true"></i> Activar notificaciones';
+    button.textContent = busy ? "Activando..." : buttonText;
   }
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map(char => char.charCodeAt(0)));
+}
+
+function sameApplicationServerKey(subscription, expectedKey) {
+  const existingKey = subscription?.options?.applicationServerKey;
+  if (!existingKey) return false;
+  const existing = new Uint8Array(existingKey);
+  return existing.length === expectedKey.length &&
+    existing.every((value, index) => value === expectedKey[index]);
+}
+
+async function getRolitasPushRegistration() {
+  await navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+  return await navigator.serviceWorker.ready;
+}
+
+async function createOrRefreshRolitasSubscription(registration, user) {
+  const expectedKey = urlBase64ToUint8Array(ROLITAS_VAPID_PUBLIC_KEY);
+  const migrationKey = "rolitas-vapid-subscription-migrated-v2";
+  let subscription = await registration.pushManager.getSubscription();
+
+  // Fuerza una renovación única después del cambio de claves VAPID.
+  // Así no se reutiliza una suscripción creada con la clave pública anterior.
+  const migrationDone = localStorage.getItem(migrationKey) === "1";
+  if (subscription && !migrationDone) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: expectedKey
+    });
+  }
+
+  await saveRolitasPushSubscription(user, subscription);
+  localStorage.setItem(migrationKey, "1");
+  return subscription;
 }
 
 async function refreshRolitasPushStatus() {
@@ -298,64 +346,74 @@ async function refreshRolitasPushStatus() {
     return;
   }
 
-  setRolitasPushBannerState({
-    visible: true,
-    message: "Comprueba si este dispositivo está registrado..."
-  });
+  window.rolitasWebPushReady = false;
 
   if (!("serviceWorker" in navigator) || !("PushManager" in window) ||
       typeof Notification === "undefined" || !window.isSecureContext) {
     setRolitasPushBannerState({
       visible: true,
-      message: "Este navegador o conexión no admite notificaciones push. Abre Nuestras Rolitas en un navegador compatible mediante HTTPS."
+      message: "Este navegador no admite notificaciones push.",
+      description: "Abre Nuestras Rolitas desde Safari o un navegador compatible."
     });
-    window.rolitasWebPushReady = false;
+    return;
+  }
+
+  // En iPhone/iPad Web Push requiere que la web esté instalada en la pantalla de inicio.
+  if (isRolitasIOS() && !isRolitasStandalone()) {
+    setRolitasPushBannerState({
+      visible: true,
+      buttonText: "Cómo instalar",
+      description: "En iPhone, añade Nuestras Rolitas a la pantalla de inicio y ábrela desde su icono para activar las notificaciones."
+    });
+    return;
+  }
+
+  if (Notification.permission === "denied") {
+    setRolitasPushBannerState({
+      visible: true,
+      buttonText: "Ver instrucciones",
+      description: "Las notificaciones están bloqueadas. Debes permitirlas en los ajustes del sitio o de la aplicación web."
+    });
     return;
   }
 
   if (Notification.permission !== "granted") {
-    window.rolitasWebPushReady = false;
     setRolitasPushBannerState({
       visible: true,
-      message: Notification.permission === "denied"
-        ? "Las notificaciones están bloqueadas en el navegador. Pulsa el icono junto a la dirección del sitio, entra en Configuración del sitio y cambia Notificaciones a Permitir."
-        : "Activa las notificaciones en este dispositivo para recibir mensajes aunque no tengas abierto el chat."
+      buttonText: "Activar notificaciones",
+      description: "Permite las notificaciones para recibir mensajes aunque no tengas abierto el chat."
     });
     return;
   }
 
   try {
-    const registration = await navigator.serviceWorker.register("/service-worker.js");
-    await navigator.serviceWorker.ready;
-    const subscription = await registration.pushManager.getSubscription();
-
+    const registration = await getRolitasPushRegistration();
     if (currentUser?.uid !== user.uid) return;
 
-    if (!subscription) {
-      window.rolitasWebPushReady = false;
+    const subscription = await registration.pushManager.getSubscription();
+    const migrationDone = localStorage.getItem("rolitas-vapid-subscription-migrated-v2") === "1";
+
+    if (!subscription || !migrationDone) {
       setRolitasPushBannerState({
         visible: true,
-        message: "El permiso está concedido, pero este dispositivo todavía no tiene una suscripción push. Pulsa el botón para registrarlo."
+        buttonText: "Registrar este dispositivo",
+        description: "El permiso está concedido. Pulsa para actualizar el registro de este dispositivo."
       });
       return;
     }
 
-    // Si el navegador ya tenía una suscripción, asegura que también exista en Firebase.
     await saveRolitasPushSubscription(user, subscription);
     if (currentUser?.uid !== user.uid) return;
 
     window.rolitasWebPushReady = true;
-    setRolitasPushBannerState({
-      visible: false,
-      message: "Este dispositivo ya está registrado.",
-      success: true
-    });
+    setRolitasPushBannerState({ visible: false });
   } catch (error) {
     console.error("No se pudo comprobar el registro de notificaciones:", error);
-    window.rolitasWebPushReady = false;
     setRolitasPushBannerState({
       visible: true,
-      message: "No pudimos verificar el registro en Firebase. Revisa tu conexión e inténtalo nuevamente."
+      message: error?.message || "No pudimos verificar el registro en Firebase.",
+      buttonText: "Reintentar",
+      description: "No se pudo comprobar la suscripción. Revisa tu conexión e inténtalo nuevamente."
     });
   }
 }
@@ -369,52 +427,57 @@ async function enableRolitasPush() {
     throw new Error("Este navegador no admite notificaciones push.");
   }
   if (!window.isSecureContext || typeof Notification === "undefined") {
-    throw new Error("Las notificaciones necesitan un navegador compatible y una conexión HTTPS.");
+    throw new Error("Las notificaciones necesitan una conexión HTTPS y un navegador compatible.");
+  }
+
+  if (isRolitasIOS() && !isRolitasStandalone()) {
+    throw new Error("En iPhone, primero añade Nuestras Rolitas a la pantalla de inicio y ábrela desde el icono.");
   }
 
   let permission = Notification.permission;
   if (permission === "default") {
-    // Esta función se inicia directamente desde el clic del usuario.
+    // Debe ejecutarse como consecuencia directa del toque de la persona.
     permission = await Notification.requestPermission();
   }
 
   if (permission !== "granted") {
     if (permission === "denied") {
-      throw new Error("Bloqueaste las notificaciones. En la configuración del sitio, cambia Notificaciones a Permitir y vuelve a pulsar el botón.");
+      throw new Error("El permiso está bloqueado. Actívalo en Ajustes del iPhone > Notificaciones > Nuestras Rolitas, si aparece, y vuelve a intentarlo.");
     }
-    throw new Error("No concediste el permiso. Puedes volver a intentarlo cuando quieras.");
+    throw new Error("No concediste el permiso de notificaciones. Puedes volver a intentarlo.");
   }
 
-  const registration = await navigator.serviceWorker.register("/service-worker.js");
-  await navigator.serviceWorker.ready;
-  let subscription = await registration.pushManager.getSubscription();
-
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(ROLITAS_VAPID_PUBLIC_KEY)
-    });
+  const registration = await getRolitasPushRegistration();
+  if (currentUser?.uid !== user.uid) {
+    throw new Error("La sesión cambió durante la activación. Vuelve a intentarlo.");
   }
 
-  // La alerta solo desaparece después de guardar correctamente este dispositivo en Firestore.
-  await saveRolitasPushSubscription(user, subscription);
+  await createOrRefreshRolitasSubscription(registration, user);
 
   if (currentUser?.uid !== user.uid) {
     throw new Error("La sesión cambió durante la activación. Vuelve a intentarlo.");
   }
 
   window.rolitasWebPushReady = true;
-  setRolitasPushBannerState({
-    visible: false,
-    message: "¡Listo! Este dispositivo quedó registrado.",
-    success: true
-  });
+  setRolitasPushBannerState({ visible: false });
   window.dispatchEvent(new CustomEvent("rolitas:push-ready"));
   return true;
 }
 
 async function handleEnableRolitasPush() {
   const button = document.getElementById("rolitas-push-enable");
+
+  // En iPhone Safari normal, el botón explica cómo instalar la PWA.
+  if (isRolitasIOS() && !isRolitasStandalone()) {
+    setRolitasPushBannerState({
+      visible: true,
+      buttonText: "Cómo instalar",
+      message: "Abre el menú Compartir de Safari y selecciona «Añadir a pantalla de inicio». Después abre la app desde el nuevo icono.",
+      description: "Las notificaciones de iPhone funcionan cuando la aplicación web está instalada en la pantalla de inicio."
+    });
+    return;
+  }
+
   setRolitasPushBannerState({
     visible: true,
     message: "Estamos activando las notificaciones...",
@@ -427,7 +490,8 @@ async function handleEnableRolitasPush() {
     console.error("No se pudo activar Web Push:", error);
     setRolitasPushBannerState({
       visible: true,
-      message: error?.message || "No se pudieron activar las notificaciones."
+      message: error?.message || "No se pudieron activar las notificaciones.",
+      buttonText: "Reintentar"
     });
   } finally {
     if (button) button.disabled = false;
@@ -435,8 +499,6 @@ async function handleEnableRolitasPush() {
 }
 
 document.getElementById("rolitas-push-enable")?.addEventListener("click", handleEnableRolitasPush);
-
-// Mantiene compatibilidad con el evento que ya utilizaba el proyecto.
 window.addEventListener("rolitas:enable-push", handleEnableRolitasPush);
 
 function installRolitasPushBannerStyles() {
