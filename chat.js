@@ -736,7 +736,7 @@ function ensureReplyComposer() {
     .chat-bubble{position:relative;overflow:visible}
 
     /* Menú de reacciones: limpio, redondeado y fácil de tocar */
-    .chat-reaction-picker{position:absolute;z-index:40;left:8px;bottom:calc(100% + 8px);display:flex;align-items:center;gap:5px;padding:7px 9px;border:1px solid rgba(173,86,137,.18);border-radius:28px;background:rgba(255,255,255,.98);box-shadow:0 8px 26px rgba(66,35,58,.16);white-space:nowrap;backdrop-filter:blur(10px);animation:rolitasReactionIn .16s ease-out}
+    .chat-reaction-picker{position:fixed;z-index:9999;left:8px;top:8px;display:flex;align-items:center;gap:5px;max-width:calc(100vw - 16px);box-sizing:border-box;padding:7px 9px;border:1px solid rgba(173,86,137,.18);border-radius:28px;background:rgba(255,255,255,.98);box-shadow:0 8px 26px rgba(66,35,58,.16);white-space:nowrap;backdrop-filter:blur(10px);animation:rolitasReactionIn .16s ease-out}
     .chat-reaction-picker[hidden]{display:none!important}
     .chat-reaction-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:transparent;font-size:23px;line-height:1;cursor:pointer;transition:transform .15s ease,background .15s ease}
     .chat-reaction-button:hover{background:#faedf4;transform:translateY(-2px) scale(1.1)}
@@ -3674,6 +3674,10 @@ function renderMessages(docs, { initial = false } = {}) {
 
   if (!messagesBox || !currentUser) return;
 
+  // Los selectores de reacción ahora viven en document.body; limpiar los
+  // portales anteriores antes de reconciliar el historial evita elementos huérfanos.
+  document.querySelectorAll(".chat-reaction-picker").forEach((picker) => picker.remove());
+
   const screenVisible = isChatScreenVisible();
 
   // Construir la actualización fuera del chat visible y reconciliar por ID.
@@ -3737,6 +3741,8 @@ function renderMessages(docs, { initial = false } = {}) {
     bubble.dataset.messageId = item.id;
     bubble.dataset.renderSignature = JSON.stringify({
       text: data.text || "",
+      type: data.type || "text",
+      stickerId: data.stickerId || "",
       senderUid: data.senderUid || "",
       senderName: data.senderName || "",
       createdAt: getTimestampMillis(data.createdAt),
@@ -3924,6 +3930,25 @@ function renderMessages(docs, { initial = false } = {}) {
 
     }
 
+    if (data.type === "sticker" && typeof data.stickerId === "string") {
+
+      const sticker = ROLITAS_STICKERS_BY_ID.get(data.stickerId);
+
+      if (sticker) {
+        const stickerImage = document.createElement("img");
+        stickerImage.className = "chat-message-sticker";
+        stickerImage.src = getRolitasStickerAssetUrl(sticker.file);
+        stickerImage.alt = sticker.label;
+        stickerImage.width = 168;
+        stickerImage.height = 168;
+        stickerImage.loading = "lazy";
+        stickerImage.decoding = "async";
+        stickerImage.draggable = false;
+        bubble.appendChild(stickerImage);
+      }
+
+    }
+
     const body = document.createElement("p");
 
     body.className = "chat-bubble-text";
@@ -4008,7 +4033,7 @@ function renderMessages(docs, { initial = false } = {}) {
     const replyMessage = () => {
       setReplyTarget({
         messageId: item.id,
-        text: data.text || "",
+        text: data.text || (data.type === "sticker" ? "Sticker" : ""),
         senderUid: data.senderUid || ""
       });
     };
@@ -4043,7 +4068,31 @@ function renderMessages(docs, { initial = false } = {}) {
       replyMessage();
     });
     reactionPicker.appendChild(replyButton);
-    bubble.appendChild(reactionPicker);
+    // Portal al body: evita que el menú quede recortado por overflow/scroll
+    // del chat, especialmente en pantallas móviles y cerca de los bordes.
+    document.body.appendChild(reactionPicker);
+
+    const placeReactionPicker = () => {
+      const rect = bubble.getBoundingClientRect();
+      reactionPicker.hidden = false;
+      reactionPicker.style.visibility = "hidden";
+      reactionPicker.style.left = "8px";
+      reactionPicker.style.top = "8px";
+      const pickerRect = reactionPicker.getBoundingClientRect();
+      const margin = 8;
+      const left = Math.max(margin, Math.min(
+        rect.left + (rect.width - pickerRect.width) / 2,
+        window.innerWidth - pickerRect.width - margin
+      ));
+      const above = rect.top - pickerRect.height - 10;
+      const below = rect.bottom + 10;
+      const top = above >= margin
+        ? above
+        : Math.min(below, window.innerHeight - pickerRect.height - margin);
+      reactionPicker.style.left = `${Math.round(left)}px`;
+      reactionPicker.style.top = `${Math.max(margin, Math.round(top))}px`;
+      reactionPicker.style.visibility = "visible";
+    };
 
     const reactionList = createReactionList(data, item.id);
     // La reacción comparte la misma fila de metadatos que la hora y los checks.
@@ -4063,7 +4112,7 @@ function renderMessages(docs, { initial = false } = {}) {
       longPressTimer = setTimeout(() => {
         longPressTriggered = true;
         closeReactionPickers(reactionPicker);
-        reactionPicker.hidden = false;
+        placeReactionPicker();
       }, 550);
     });
 
@@ -4936,6 +4985,239 @@ logoutButton?.addEventListener("click", async () => {
   }
 
 });
+
+/* ==========================================
+   STICKERS KAWAII — COLECCIÓN LOCAL Y BAJO CONSUMO
+   - El catálogo vive en memoria; no consulta Firestore.
+   - Las imágenes se solicitan solo al abrir el selector y al acercarse a la vista.
+   - El DOM se construye una sola vez por sesión de página y se reutiliza al abrir/cerrar.
+   - Firestore guarda únicamente el ID del sticker en el mensaje.
+========================================== */
+function getRolitasStickerAssetUrl(file) {
+  // Resolver desde la ubicación real de chat.js, no desde la raíz del dominio.
+  // Funciona también si Nuestras Rolitas se publica dentro de una subcarpeta.
+  return new URL(`./assets/${encodeURIComponent(file)}`, import.meta.url).href;
+}
+
+const ROLITAS_STICKERS = [
+  {id:"oso_hola",file:"oso_hola.webp",label:"Hola",category:"Ositos"},
+  {id:"oso_risa",file:"oso_risa.webp",label:"Risa",category:"Ositos"},
+  {id:"oso_llora",file:"oso_llora.webp",label:"Llorando",category:"Ositos"},
+  {id:"oso_sueno",file:"oso_sueno.webp",label:"Sueño",category:"Ositos"},
+  {id:"oso_amor",file:"oso_amor.webp",label:"Te quiero",category:"Ositos"},
+  {id:"oso_beso",file:"oso_beso.webp",label:"Besito",category:"Ositos"},
+  {id:"oso_corazon",file:"oso_corazon.webp",label:"Corazón",category:"Ositos"},
+  {id:"oso_abrazo_almohada",file:"oso_abrazo_almohada.webp",label:"Abrazo",category:"Ositos"},
+  {id:"conejo_hola",file:"conejo_hola.webp",label:"Hola",category:"Conejitos"},
+  {id:"conejo_risa",file:"conejo_risa.webp",label:"Feliz",category:"Conejitos"},
+  {id:"conejo_llora",file:"conejo_llora.webp",label:"Triste",category:"Conejitos"},
+  {id:"conejo_dormido",file:"conejo_dormido.webp",label:"Dormido",category:"Conejitos"},
+  {id:"conejo_flores",file:"conejo_flores.webp",label:"Flores",category:"Conejitos"},
+  {id:"conejo_beso",file:"conejo_beso.webp",label:"Beso",category:"Conejitos"},
+  {id:"gato_feliz",file:"gato_feliz.webp",label:"Gato feliz",category:"Animalitos"},
+  {id:"gato_enojado",file:"gato_enojado.webp",label:"Enojado",category:"Animalitos"},
+  {id:"gato_sorpresa",file:"gato_sorpresa.webp",label:"Sorpresa",category:"Animalitos"},
+  {id:"gato_corazon",file:"gato_corazon.webp",label:"Amor",category:"Animalitos"},
+  {id:"pollito_baila",file:"pollito_baila.webp",label:"Bailando",category:"Animalitos"},
+  {id:"pollito_feliz",file:"pollito_feliz.webp",label:"Contento",category:"Animalitos"},
+  {id:"rana_ok",file:"rana_ok.webp",label:"Ok",category:"Animalitos"},
+  {id:"rana_duda",file:"rana_duda.webp",label:"¿Qué?",category:"Animalitos"},
+  {id:"oso_conejo_abrazo",file:"oso_conejo_abrazo.webp",label:"Abrazo",category:"Amigos"},
+  {id:"oso_conejo_juntos",file:"oso_conejo_juntos.webp",label:"Juntos",category:"Amigos"},
+  {id:"duo_amigos",file:"duo_amigos.webp",label:"Amigos",category:"Amigos"},
+  {id:"corazon_brillante",file:"corazon_brillante.webp",label:"Corazón",category:"Objetos"},
+  {id:"corazon_roto",file:"corazon_roto.webp",label:"Corazón roto",category:"Objetos"},
+  {id:"estrella_feliz",file:"estrella_feliz.webp",label:"Estrella",category:"Objetos"},
+  {id:"nube_arcoiris",file:"nube_arcoiris.webp",label:"Arcoíris",category:"Objetos"},
+  {id:"ramo_flores",file:"ramo_flores.webp",label:"Flores",category:"Objetos"},
+  {id:"pastel",file:"pastel.webp",label:"Pastel",category:"Objetos"},
+  {id:"regalo",file:"regalo.webp",label:"Regalo",category:"Objetos"},
+  {id:"cafe",file:"cafe.webp",label:"Café",category:"Objetos"},
+  {id:"pizza",file:"pizza.webp",label:"Pizza",category:"Objetos"},
+  {id:"musica",file:"musica.webp",label:"Música",category:"Objetos"},
+  {id:"celular_corazon",file:"celular_corazon.webp",label:"Mensaje",category:"Objetos"},
+  {id:"fantasma_amor",file:"fantasma_amor.webp",label:"Fantasmita",category:"Objetos"},
+  {id:"varita_magica",file:"varita_magica.webp",label:"Magia",category:"Objetos"},
+  {id:"sol_feliz",file:"sol_feliz.webp",label:"Sol",category:"Objetos"},
+  {id:"luna_dormida",file:"luna_dormida.webp",label:"Lunita",category:"Objetos"}
+];
+const ROLITAS_STICKERS_BY_ID = new Map(ROLITAS_STICKERS.map(sticker => [sticker.id, sticker]));
+let rolitasStickerPickerInstalled = false;
+
+function installRolitasStickerPicker() {
+  if (rolitasStickerPickerInstalled || !sendForm || !messageInput) return;
+  rolitasStickerPickerInstalled = true;
+
+  const style = document.createElement("style");
+  style.id = "rolitas-kawaii-stickers-style";
+  style.textContent = `
+    .rolitas-sticker-toggle{flex:0 0 42px;width:42px;height:42px;border:0;border-radius:14px;background:#fff0f7;color:#a64e80;font-size:21px;cursor:pointer;display:grid;place-items:center}
+    .rolitas-sticker-toggle[aria-expanded="true"]{background:#f7dce9}
+    .rolitas-sticker-panel{position:absolute;z-index:80;left:6px;right:6px;bottom:calc(100% + 8px);height:min(340px,44dvh);max-height:min(340px,44dvh);display:flex;flex-direction:column;gap:0;padding:10px 12px 10px;border:1px solid #efd8e6;border-radius:20px;background:#fffafd;box-shadow:0 14px 38px rgba(77,39,63,.22);color:#50384a;box-sizing:border-box;min-width:0;overflow:hidden}
+    .rolitas-sticker-panel[hidden]{display:none!important}
+.rolitas-sticker-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(82px,auto);gap:8px;overflow-y:auto;overflow-x:hidden;min-width:0;width:100%;min-height:0;flex:1 1 auto;overscroll-behavior:contain;padding:1px 3px 5px;align-content:start}
+    .rolitas-sticker-item{width:100%;min-width:0;max-width:100%;height:82px;border:1px solid #f7eaf1;border-radius:15px;background:#fff;display:grid;place-items:center;padding:5px;cursor:pointer;overflow:hidden;box-shadow:0 2px 7px rgba(77,39,63,.045);transition:transform .14s ease,background .14s ease}
+    .rolitas-sticker-item:active{background:#fff0f7;transform:scale(.96)}
+    .rolitas-sticker-item img{display:block;width:100%;height:100%;max-width:76px;max-height:76px;object-fit:contain}
+    .chat-message-sticker{display:block;width:clamp(112px,38vw,168px);height:auto;max-height:168px;object-fit:contain;margin:2px auto 5px;user-select:none;-webkit-user-drag:none}
+    .chat-bubble:has(.chat-message-sticker){min-width:130px}
+    .rolitas-sticker-composer{position:relative;width:100%;min-width:0}
+    .rolitas-sticker-composer .chat-send-form{position:relative;width:100%;min-width:0}
+    @media(max-width:390px){.rolitas-sticker-panel{left:4px;right:4px;padding:9px 10px 9px;gap:0;height:min(310px,42dvh);max-height:min(310px,42dvh)}.rolitas-sticker-grid{grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:76px;gap:7px}.rolitas-sticker-item{height:76px}.rolitas-sticker-item img{max-width:70px;max-height:70px}}
+    @media(min-width:600px){.rolitas-sticker-panel{max-width:430px}.rolitas-sticker-grid{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:90px}.rolitas-sticker-item{height:90px}.rolitas-sticker-item img{max-width:84px;max-height:84px}}
+    @media(prefers-reduced-motion:reduce){.rolitas-sticker-item{transition:none}}
+  `;
+  document.head.appendChild(style);
+
+  const panel = document.createElement("section");
+  panel.className = "rolitas-sticker-panel";
+  panel.id = "rolitas-sticker-panel";
+  panel.hidden = true;
+  panel.setAttribute("aria-label", "Selector de stickers");
+  panel.innerHTML = `<div class="rolitas-sticker-grid"></div>`;
+  // El panel debe posicionarse respecto al compositor, no respecto a todo
+  // #chat-room. De lo contrario bottom:100% lo manda fuera de la pantalla.
+  const stickerComposerParent = sendForm.parentElement;
+  if (!stickerComposerParent) {
+    rolitasStickerPickerInstalled = false;
+    return;
+  }
+
+  const composer = document.createElement("div");
+  composer.className = "rolitas-sticker-composer";
+  composer.style.cssText = "position:relative;width:100%;min-width:0;";
+  stickerComposerParent.insertBefore(composer, sendForm);
+  composer.appendChild(panel);
+  composer.appendChild(sendForm);
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "rolitas-sticker-toggle";
+  toggle.id = "rolitas-sticker-toggle";
+  toggle.textContent = "☺";
+  toggle.title = "Mostrar u ocultar stickers";
+  toggle.setAttribute("aria-label", "Mostrar u ocultar stickers");
+  toggle.setAttribute("aria-controls", panel.id);
+  toggle.setAttribute("aria-expanded", "false");
+  sendForm.insertBefore(toggle, messageInput);
+
+  const grid = panel.querySelector(".rolitas-sticker-grid");
+
+  let stickerGridBuilt = false;
+  let stickerImageObserver = null;
+
+  function renderStickerGrid() {
+    if (stickerGridBuilt) return;
+    stickerGridBuilt = true;
+
+    const fragment = document.createDocumentFragment();
+    ROLITAS_STICKERS.forEach(sticker => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "rolitas-sticker-item";
+      button.dataset.stickerId = sticker.id;
+      button.title = sticker.label;
+      button.setAttribute("aria-label", `Enviar sticker: ${sticker.label}`);
+      const img = document.createElement("img");
+      img.dataset.src = getRolitasStickerAssetUrl(sticker.file);
+      img.alt = sticker.label;
+      img.width = 72;
+      img.height = 72;
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.fetchPriority = "low";
+      button.appendChild(img);
+      fragment.appendChild(button);
+    });
+    grid.replaceChildren(fragment);
+
+    if ("IntersectionObserver" in window) {
+      stickerImageObserver = new IntersectionObserver((entries, observer) => {
+        entries.forEach(entry => {
+          if (!entry.isIntersecting) return;
+          const image = entry.target;
+          if (image.dataset.src && !image.src) {
+            image.src = image.dataset.src;
+            image.removeAttribute("data-src");
+          }
+          observer.unobserve(image);
+        });
+      }, {
+        root: grid,
+        rootMargin: "120px 0px",
+        threshold: 0.01
+      });
+      grid.querySelectorAll("img[data-src]").forEach(image => stickerImageObserver.observe(image));
+    } else {
+      // Compatibilidad con navegadores antiguos: carga diferida nativa.
+      grid.querySelectorAll("img[data-src]").forEach(image => {
+        image.loading = "lazy";
+        image.src = image.dataset.src;
+        image.removeAttribute("data-src");
+      });
+    }
+  }
+
+  function closeStickerPicker() {
+    panel.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+  }
+  toggle.addEventListener("click", () => {
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden) renderStickerGrid();
+  });
+  grid.addEventListener("click", async event => {
+    const button = event.target.closest("[data-sticker-id]");
+    if (!button || !isAllowedChatUser(currentUser)) return;
+    const sticker = ROLITAS_STICKERS_BY_ID.get(button.dataset.stickerId);
+    if (!sticker || button.disabled) return;
+
+    button.disabled = true;
+    if (sendError) sendError.textContent = "";
+
+    const sendingUser = currentUser;
+    try {
+      const messageData = {
+        type: "sticker",
+        stickerId: sticker.id,
+        stickerLabel: sticker.label,
+        text: "",
+        senderUid: sendingUser.uid,
+        senderName: getOwnVisibleName(),
+        createdAt: serverTimestamp()
+      };
+
+      // Esperar confirmación de Firestore permite mostrar el error real
+      // y evita aparentar que el sticker se envió cuando las reglas lo rechazan.
+      const messageRef = await addDoc(messagesRef, messageData);
+      closeStickerPicker();
+      scrollToLatestAfterSend();
+
+      Promise.resolve(notifyPeerAboutMessage(messageData, messageRef.id)).catch(error => {
+        console.warn("No se pudo notificar el sticker:", error);
+      });
+    } catch (error) {
+      console.error("No se pudo enviar el sticker:", error);
+      if (currentUser?.uid === sendingUser.uid && sendError) {
+        sendError.textContent = error?.code === "permission-denied"
+          ? "Firebase rechazó el sticker. Revisa las reglas de Firestore actualizadas."
+          : `No se pudo enviar el sticker. ${error?.message || "Comprueba tu conexión."}`;
+      }
+    } finally {
+      button.disabled = false;
+    }
+  });
+  document.addEventListener("pointerdown", event => {
+    if (panel.hidden) return;
+    if (panel.contains(event.target) || toggle.contains(event.target)) return;
+    closeStickerPicker();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !panel.hidden) closeStickerPicker();
+  });
+}
+installRolitasStickerPicker();
 
 /* ==========================================
 
