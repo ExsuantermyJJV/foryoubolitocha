@@ -508,6 +508,7 @@ function installRolitasPushBannerStyles() {
   style.id = "rolitas-push-banner-styles";
   style.textContent = `
     #rolitas-push-banner {
+      display:none !important;
       display:flex;
       align-items:flex-start;
       gap:11px;
@@ -569,6 +570,7 @@ function installRolitasPushBannerStyles() {
     @media(prefers-reduced-motion:reduce) {
       #rolitas-push-enable { transition:none; }
     }
+    #rolitas-push-banner { display:none !important; }
   `;
   document.head.appendChild(style);
 }
