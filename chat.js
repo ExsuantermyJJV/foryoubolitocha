@@ -182,12 +182,64 @@ const storage = getStorage(app);
 const privateMediaUrlCache = new Map();
 const privateMediaPromiseCache = new Map();
 
+function describeStorageError(error) {
+  const code = String(error?.code || "");
+  if (code === "storage/unauthorized" || code === "storage/unauthenticated") {
+    return "Firebase no autorizó la lectura. Comprueba las reglas de Storage y la sesión.";
+  }
+  if (code === "storage/object-not-found") {
+    return "El archivo no existe en Firebase Storage o su ruta guardada es incorrecta.";
+  }
+  if (code === "storage/retry-limit-exceeded") {
+    return "Firebase agotó los reintentos de descarga. Comprueba tu conexión e inténtalo otra vez.";
+  }
+  if (code === "storage/canceled") {
+    return "La descarga fue cancelada.";
+  }
+  if (code === "storage/bucket-not-found" || code === "storage/project-not-found") {
+    return "No se encontró el bucket de Firebase Storage. Comprueba la configuración del proyecto.";
+  }
+  if (code === "storage/invalid-url" || code === "storage/invalid-argument") {
+    return "La ruta del archivo no es válida.";
+  }
+  return `No se pudo descargar el archivo (${code || error?.message || "error desconocido"}).`;
+}
+
+async function downloadPrivateStorageObject(storagePath, expectedRoot) {
+  if (!currentUser || !isAllowedChatUser(currentUser)) {
+    throw new Error("Debes iniciar sesión con una cuenta autorizada.");
+  }
+
+  const parts = typeof storagePath === "string" ? storagePath.split("/") : [];
+  if (
+    parts.length !== 3 ||
+    parts[0] !== expectedRoot ||
+    !Object.prototype.hasOwnProperty.call(CHAT_ALLOWED_USERS, parts[1]) ||
+    !parts[2]
+  ) {
+    throw new Error("La ruta del archivo no es válida o no pertenece al chat privado.");
+  }
+
+  // Renovar el ID token evita intentar leer con una credencial expirada.
+  await getIdToken(currentUser, true);
+
+  const fileRef = storageRef(storage, storagePath);
+  const bytes = await getBytes(fileRef);
+  return new Blob([bytes]);
+}
+
 async function getPrivateChatMediaUrl(storagePath) {
   if (!currentUser || !isAllowedChatUser(currentUser)) {
     throw new Error("Debes iniciar sesión con una cuenta autorizada.");
   }
-  if (typeof storagePath !== "string" ||
-      !storagePath.startsWith("chat-media/")) {
+
+  const parts = typeof storagePath === "string" ? storagePath.split("/") : [];
+  if (
+    parts.length !== 3 ||
+    parts[0] !== "chat-media" ||
+    !Object.prototype.hasOwnProperty.call(CHAT_ALLOWED_USERS, parts[1]) ||
+    !parts[2]
+  ) {
     throw new Error("La ruta del archivo no es válida.");
   }
 
@@ -197,9 +249,8 @@ async function getPrivateChatMediaUrl(storagePath) {
   let pending = privateMediaPromiseCache.get(storagePath);
   if (!pending) {
     pending = (async () => {
-      const fileRef = storageRef(storage, storagePath);
-      const bytes = await getBytes(fileRef);
-      const objectUrl = URL.createObjectURL(new Blob([bytes]));
+      const blob = await downloadPrivateStorageObject(storagePath, "chat-media");
+      const objectUrl = URL.createObjectURL(blob);
       privateMediaUrlCache.set(storagePath, objectUrl);
       return objectUrl;
     })();
@@ -208,6 +259,13 @@ async function getPrivateChatMediaUrl(storagePath) {
 
   try {
     return await pending;
+  } catch (error) {
+    console.error("[CHAT MEDIA DOWNLOAD]", {
+      code: error?.code || "sin-codigo",
+      message: error?.message || String(error),
+      storagePath
+    });
+    throw error;
   } finally {
     privateMediaPromiseCache.delete(storagePath);
   }
@@ -228,28 +286,43 @@ async function getPrivateProfileMediaUrl(storagePath) {
   if (!currentUser || !isAllowedChatUser(currentUser)) {
     throw new Error("Debes iniciar sesión con una cuenta autorizada.");
   }
-  if (typeof storagePath !== "string" || !storagePath.startsWith("profiles/")) {
-    throw new Error("La ruta del perfil no es válida.");
-  }
-  const parts = storagePath.split("/");
-  if (parts.length !== 3 || !Object.prototype.hasOwnProperty.call(CHAT_ALLOWED_USERS, parts[1])) {
+
+  const parts = typeof storagePath === "string" ? storagePath.split("/") : [];
+  if (
+    parts.length !== 3 ||
+    parts[0] !== "profiles" ||
+    !Object.prototype.hasOwnProperty.call(CHAT_ALLOWED_USERS, parts[1]) ||
+    !parts[2]
+  ) {
     throw new Error("La ruta del perfil no está autorizada.");
   }
+
   const cached = privateProfileUrlCache.get(storagePath);
   if (cached) return cached;
+
   let pending = privateProfilePromiseCache.get(storagePath);
   if (!pending) {
     pending = (async () => {
-      const fileRef = storageRef(storage, storagePath);
-      const bytes = await getBytes(fileRef);
-      const objectUrl = URL.createObjectURL(new Blob([bytes]));
+      const blob = await downloadPrivateStorageObject(storagePath, "profiles");
+      const objectUrl = URL.createObjectURL(blob);
       privateProfileUrlCache.set(storagePath, objectUrl);
       return objectUrl;
     })();
     privateProfilePromiseCache.set(storagePath, pending);
   }
-  try { return await pending; }
-  finally { privateProfilePromiseCache.delete(storagePath); }
+
+  try {
+    return await pending;
+  } catch (error) {
+    console.error("[PROFILE MEDIA DOWNLOAD]", {
+      code: error?.code || "sin-codigo",
+      message: error?.message || String(error),
+      storagePath
+    });
+    throw error;
+  } finally {
+    privateProfilePromiseCache.delete(storagePath);
+  }
 }
 
 function clearPrivateProfileMediaCache() {
@@ -1858,9 +1931,11 @@ async function openViewOnceAttachment(messageId, attachment, senderUid) {
   } catch (error) {
     console.error("No se pudo abrir el contenido de una sola visualización:", error);
     if (sendError) {
-      sendError.textContent = error.code === "permission-denied"
+      sendError.textContent = error?.code === "permission-denied"
         ? "Firebase bloqueó el registro de visualización. Revisa las reglas de Firestore."
-        : "No se pudo confirmar la apertura. Por seguridad, el contenido no se mostrará.";
+        : String(error?.code || "").startsWith("storage/")
+          ? describeStorageError(error)
+          : `No se pudo confirmar la apertura: ${error?.message || "error desconocido"}. Por seguridad, el contenido no se mostrará.`;
     }
   } finally {
     viewOnceOpening.delete(messageId);
@@ -1982,13 +2057,15 @@ function createAttachmentElement(attachment, messageId, senderUid) {
       wrapper.appendChild(fileRow);
     }
   }).catch(error => {
-    console.error("No se pudo descargar el archivo privado:", error);
+    console.error("No se pudo descargar el archivo privado:", {
+      code: error?.code || "sin-codigo",
+      message: error?.message || String(error),
+      storagePath
+    });
     if (!wrapper.isConnected) return;
     const unavailable = document.createElement("span");
     unavailable.className = "chat-attachment-name";
-    unavailable.textContent = error?.code === "storage/unauthorized"
-      ? "No tienes permiso para ver este archivo."
-      : "No se pudo cargar el archivo. Comprueba tu conexión.";
+    unavailable.textContent = describeStorageError(error);
     wrapper.replaceChildren(unavailable);
   });
 
