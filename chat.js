@@ -1131,18 +1131,24 @@ function ensureViewOnceViewer() {
   const style = document.createElement("style");
   style.id = "rolitas-view-once-styles";
   style.textContent = `
-    .rolitas-view-once-overlay{position:fixed;inset:0;z-index:1000000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:22px;box-sizing:border-box;background:#09070d;color:#fff}
+    .rolitas-view-once-overlay{position:fixed;inset:0;z-index:1000000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:64px 18px 28px;box-sizing:border-box;background:radial-gradient(ellipse at 50% 42%,#211525 0%,#100c14 48%,#08070b 100%);color:#fff}
     .rolitas-view-once-overlay[hidden]{display:none!important}
-    .rolitas-view-once-overlay .rolitas-once-media{display:block;max-width:96vw;max-height:78vh;object-fit:contain;border-radius:12px;-webkit-user-drag:none;user-select:none;-webkit-user-select:none}\n    .rolitas-view-once-overlay::after{content:"NUESTRAS ROLITAS · CONTENIDO PRIVADO";position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;pointer-events:none;color:rgba(255,255,255,.16);font-size:clamp(12px,2vw,20px);font-weight:800;letter-spacing:.12em;text-align:center;transform:rotate(-24deg);text-shadow:0 1px 2px #000;opacity:.75}
-    .rolitas-view-once-overlay video{width:min(96vw,850px);background:#000}
-    .rolitas-view-once-close{position:absolute;top:16px;right:17px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:28px;cursor:pointer}
-    .rolitas-view-once-caption{font-size:12px;color:rgba(255,255,255,.8);text-align:center}
-    .chat-view-once-card{display:flex;align-items:center;gap:12px;width:min(100%,260px);padding:13px 14px;box-sizing:border-box;border:1px solid rgba(190,115,164,.28);border-radius:15px;background:linear-gradient(135deg,rgba(190,115,164,.13),rgba(255,255,255,.07));color:inherit;text-align:left;cursor:pointer}
-    .chat-view-once-card:disabled{opacity:.68;cursor:default}
-    .chat-view-once-icon{display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border-radius:13px;background:linear-gradient(145deg,#c66aa2,#87518e);color:white;font-size:21px}
-    .chat-view-once-copy{display:flex;min-width:0;flex-direction:column;gap:3px}
-    .chat-view-once-copy strong{font-size:12px}
-    .chat-view-once-copy small{font-size:10px;opacity:.72}
+    .rolitas-view-once-media-host{display:flex;align-items:center;justify-content:center;width:100%;height:100%;min-height:0}
+    .rolitas-view-once-overlay .rolitas-once-media{display:block;width:auto;height:auto;max-width:min(94vw,1100px);max-height:calc(100dvh - 150px);object-fit:contain;border-radius:16px;background:#100d13;box-shadow:0 18px 65px rgba(0,0,0,.48);-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
+    .rolitas-view-once-overlay video{width:min(94vw,900px);max-height:calc(100dvh - 150px);background:#000}
+    .rolitas-view-once-close{position:absolute;top:16px;right:17px;z-index:2;display:grid;place-items:center;width:44px;height:44px;border:1px solid rgba(255,255,255,.13);border-radius:50%;background:rgba(255,255,255,.12);color:#fff;font-size:28px;line-height:1;cursor:pointer;backdrop-filter:blur(12px)}
+    .rolitas-view-once-close:hover{background:rgba(255,255,255,.22)}
+    .rolitas-view-once-caption{margin:0;font-size:11px;line-height:1.4;color:rgba(255,255,255,.66);text-align:center}
+    .chat-view-once-card{display:flex!important;align-items:center!important;gap:12px!important;width:min(100%,290px)!important;min-height:68px!important;margin:5px 0!important;padding:12px 14px!important;box-sizing:border-box!important;border:1px solid rgba(190,115,164,.34)!important;border-radius:16px!important;background:linear-gradient(135deg,#fff8fc 0%,#f7eaf3 100%)!important;color:#65465c!important;text-align:left!important;cursor:pointer!important;box-shadow:0 5px 16px rgba(105,53,84,.09)!important;transition:transform .16s ease,box-shadow .16s ease!important}
+    .chat-view-once-card:hover{transform:translateY(-1px)!important;box-shadow:0 8px 20px rgba(105,53,84,.14)!important}
+    .chat-view-once-card:active{transform:scale(.985)!important}
+    .chat-view-once-card:disabled{opacity:.65!important;cursor:default!important;transform:none!important}
+    .chat-view-once-icon{display:grid!important;place-items:center!important;width:44px!important;height:44px!important;flex:0 0 44px!important;border-radius:14px!important;background:linear-gradient(145deg,#c66aa2,#87518e)!important;color:#fff!important;font-size:22px!important;font-weight:800!important;box-shadow:0 4px 10px rgba(135,81,142,.2)!important}
+    .chat-view-once-copy{display:flex!important;min-width:0!important;flex:1!important;flex-direction:column!important;gap:4px!important}
+    .chat-view-once-copy strong{font-size:12px!important;font-weight:800!important;color:#68435d!important;line-height:1.25!important}
+    .chat-view-once-copy small{font-size:10px!important;line-height:1.35!important;color:#98768d!important;opacity:1!important}
+    body.rolitas-view-once-open{overflow:hidden!important}
+    @media(max-width:520px){.rolitas-view-once-overlay{padding:58px 10px 22px}.rolitas-view-once-overlay .rolitas-once-media{max-width:96vw;max-height:calc(100dvh - 132px);border-radius:10px}.rolitas-view-once-overlay video{width:96vw;max-height:calc(100dvh - 132px)}}
   `;
   document.head.appendChild(style);
 
@@ -1161,7 +1167,7 @@ function ensureViewOnceViewer() {
 
   const caption = document.createElement("p");
   caption.className = "rolitas-view-once-caption";
-  caption.textContent = "Este contenido ya no podrá volver a abrirse desde el chat.";
+  caption.textContent = "Visualización única · Se cerrará al salir.";
 
   const mediaHost = document.createElement("div");
   mediaHost.className = "rolitas-view-once-media-host";
@@ -1230,6 +1236,11 @@ function ensureViewOnceViewer() {
   viewOnceOverlay._close = closeViewer;
   return viewOnceOverlay;
 }
+
+// Instalar desde el inicio los estilos de las tarjetas de visualización única.
+// Antes se inyectaban solo al abrir el visor; por eso el destinatario veía
+// el botón HTML sin diseño hasta abrir una foto.
+ensureViewOnceViewer();
 
 // Evita aperturas simultáneas desde varios clics de la misma pestaña.
 const viewOnceOpening = new Set();
@@ -2763,29 +2774,38 @@ function restoreChatScrollPosition() {
 
       // como posición guardada: al ocultar una pantalla el navegador puede
 
-      // reportar cero aunque el usuario nunca haya elegido esa posición.
-
-      if (pendingInitialScroll || !hasUserScrolledChat || savedChatScrollTop === null) {
-
-        scrollChatToBottom();
-
-        pendingInitialScroll = false;
-
-        savedChatScrollTop = messagesBox.scrollTop;
-
-        markConversationReadIfAtBottom();
-
-        return;
-
-      }
-
+      // Cada vez que se vuelve a abrir Mensajes, comenzar en el mensaje más
+      // reciente. La lectura de mensajes antiguos se conserva mientras el chat
+      // permanece abierto, pero no se restaura al volver a entrar.
       userScrollIntentSinceRestore = false;
-      scrollChatTo(savedChatScrollTop);
+      pendingInitialScroll = false;
+      scrollChatToBottom();
+      savedChatScrollTop = messagesBox.scrollTop;
+      markConversationReadIfAtBottom();
 
     });
 
   });
 
+}
+
+// Tras enviar contenido propio, llevar la conversación al mensaje recién enviado.
+function scrollToLatestAfterSend() {
+  if (!messagesBox) return;
+  const moveToLatest = () => {
+    if (!isChatScreenVisible()) return;
+    userScrollIntentSinceRestore = false;
+    pendingInitialScroll = false;
+    scrollChatToBottom();
+    savedChatScrollTop = messagesBox.scrollTop;
+    markConversationReadIfAtBottom();
+  };
+  requestAnimationFrame(() => {
+    moveToLatest();
+    requestAnimationFrame(moveToLatest);
+  });
+  setTimeout(moveToLatest, 120);
+  setTimeout(moveToLatest, 300);
 }
 
 const messagesScreen = messagesBox?.closest('[data-app-screen="messages"]');
@@ -4329,6 +4349,7 @@ sendForm?.addEventListener("submit", async (event) => {
 
       // No usar await: el mensaje aparece desde la caché local de Firestore.
       const sendPromise = addDoc(messagesRef, messageData);
+      scrollToLatestAfterSend();
 
       sendPromise.catch((error) => {
 
@@ -4435,6 +4456,7 @@ sendForm?.addEventListener("submit", async (event) => {
         ...(index === 0 && replyingTo ? { replyTo: { ...replyingTo } } : {})
 
       });
+      scrollToLatestAfterSend();
 
     }
 
