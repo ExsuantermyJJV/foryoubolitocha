@@ -1631,6 +1631,7 @@ let currentUser = null;
 async function notifyPeerAboutMessage(messageData, messageId) {
   try {
     if (!currentUser || !isAllowedChatUser(currentUser)) return;
+
     const idToken = await getIdToken(currentUser);
     const response = await fetch("/.netlify/functions/send-push", {
       method: "POST",
@@ -1640,16 +1641,52 @@ async function notifyPeerAboutMessage(messageData, messageId) {
       },
       body: JSON.stringify({
         messageId,
-        text: String(messageData.text || (messageData.attachment?.name ? `📎 ${messageData.attachment.name}` : "Te ha enviado un mensaje.")).slice(0, 180),
-        senderName: String(messageData.senderName || getOwnVisibleName()).slice(0, 60)
+        text: String(
+          messageData.text ||
+          (messageData.attachment?.name
+            ? `📎 ${messageData.attachment.name}`
+            : "Te ha enviado un mensaje.")
+        ).slice(0, 180),
+        senderName: String(
+          messageData.senderName || getOwnVisibleName()
+        ).slice(0, 60)
       })
     });
-    if (!response.ok) {
-      const result = await response.json().catch(() => ({}));
-      console.warn("No se pudo enviar la notificación push:", result.error || response.status);
+
+    // Leer como texto para conservar el error real incluso si Netlify
+    // devuelve una página HTML o una respuesta que no sea JSON.
+    const responseBody = await response.text();
+    let result = {};
+
+    try {
+      result = responseBody ? JSON.parse(responseBody) : {};
+    } catch {
+      result = { raw: responseBody.slice(0, 1200) };
     }
+
+    if (!response.ok) {
+      console.error("[PUSH ERROR]", {
+        status: response.status,
+        statusText: response.statusText,
+        body: result,
+        functionUrl: "/.netlify/functions/send-push"
+      });
+      return;
+    }
+
+    console.info("[PUSH OK]", {
+      status: response.status,
+      messageId
+    });
+
   } catch (error) {
-    console.warn("Error enviando la notificación push:", error);
+    // Un fallo de push nunca debe impedir el envío ni la visualización
+    // normal de los mensajes del chat.
+    console.error("[PUSH NETWORK ERROR]", {
+      messageId,
+      errorCode: error?.code || null,
+      errorMessage: error?.message || String(error)
+    });
   }
 }
 
@@ -3202,7 +3239,6 @@ function initializeReadMarkerIfNeeded(docs) {
 const receiptWritesInFlight = new Set();
 
 async function updateMessageReceipt(messageId, fields) {
-
   if (!currentUser || !messageId) return;
 
   const key = `${currentUser.uid}:${messageId}:${Object.keys(fields).sort().join(",")}`;
@@ -3212,61 +3248,71 @@ async function updateMessageReceipt(messageId, fields) {
   receiptWritesInFlight.add(key);
 
   try {
+    const messageRef = doc(
+      db,
+      "chats",
+      "rolitas-privado",
+      "messages",
+      messageId
+    );
 
-    await updateDoc(doc(db, "chats", "rolitas-privado", "messages", messageId), fields);
+    await updateDoc(messageRef, fields);
+
+    console.info("[RECEIPT OK]", {
+      messageId,
+      uid: currentUser.uid,
+      fields: Object.keys(fields)
+    });
 
   } catch (error) {
-
-    console.warn("No se pudo actualizar el estado del mensaje:", error);
+    console.error("[RECEIPT ERROR]", {
+      uid: currentUser?.uid || null,
+      messageId,
+      fields: Object.keys(fields),
+      errorCode: error?.code || "sin código",
+      errorMessage: error?.message || "Sin mensaje de error"
+    });
 
   } finally {
-
     receiptWritesInFlight.delete(key);
-
   }
-
 }
 
 function markIncomingMessagesDelivered(docs) {
-
   if (!currentUser) return;
 
   for (const item of docs) {
-
     const data = item.data();
 
     if (data.senderUid !== currentUser.uid && !data.deliveredAt) {
-
-      updateMessageReceipt(item.id, { deliveredAt: serverTimestamp() });
-
+      updateMessageReceipt(item.id, {
+        deliveredAt: serverTimestamp()
+      });
     }
-
   }
-
 }
 
 function markIncomingMessagesRead(docs) {
-
-  if (!currentUser || !isChatScreenVisible() || !isNearChatBottom()) return;
+  if (!currentUser || !isChatScreenVisible() || !isNearChatBottom()) {
+    return;
+  }
 
   for (const item of docs) {
-
     const data = item.data();
 
     if (data.senderUid !== currentUser.uid && !data.readAt) {
-
-      const receipt = { readAt: serverTimestamp() };
+      const receipt = {
+        readAt: serverTimestamp()
+      };
 
       // Si aún no se registró la entrega, guardar ambos estados juntos.
-
-      if (!data.deliveredAt) receipt.deliveredAt = serverTimestamp();
+      if (!data.deliveredAt) {
+        receipt.deliveredAt = serverTimestamp();
+      }
 
       updateMessageReceipt(item.id, receipt);
-
     }
-
   }
-
 }
 
 function markConversationReadIfAtBottom() {
