@@ -19,6 +19,7 @@
   },
   "homepage": "https://github.com/ExsuantermYJJV/foryoubolitocha#readme",
   "dependencies": {
-    "firebase-admin": "^14.6.0"
+    "firebase-admin": "^14.6.0",
+    "web-push": "^4.0.0"
   }
 }

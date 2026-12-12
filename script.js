@@ -1033,9 +1033,12 @@ updateUnreadBadge(unreadCount);
       const permission = await Notification.requestPermission();
       if (permission === "granted") {
         const registration = await getNotificationRegistration();
-        feedback.textContent = registration
-          ? "Permiso concedido. La entrega en segundo plano requiere terminar la configuración del servicio push."
-          : "Permiso concedido. No se pudo preparar el servicio en segundo plano.";
+        if (registration) {
+          window.dispatchEvent(new CustomEvent("rolitas:enable-push"));
+          feedback.textContent = "Permiso concedido. Preparando notificaciones para este dispositivo…";
+        } else {
+          feedback.textContent = "No se pudo registrar el servicio de notificaciones. Comprueba que la web esté en HTTPS.";
+        }
         pushPrompt.hidden = true;
       } else if (permission === "denied") {
         feedback.textContent = "El navegador bloqueó las notificaciones. Puedes habilitarlas en los ajustes del sitio.";
@@ -1084,7 +1087,7 @@ updateUnreadBadge(unreadCount);
 
     if (currentApp !== "messages") updateUnreadBadge(unreadCount + 1);
 
-    if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+    if (document.hidden && !window.rolitasWebPushReady && "Notification" in window && Notification.permission === "granted") {
       try {
         const registration = await getNotificationRegistration();
         const options = {

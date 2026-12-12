@@ -18,6 +18,8 @@ import {
 
   onAuthStateChanged,
 
+  getIdToken,
+
   signInWithEmailAndPassword,
 
   createUserWithEmailAndPassword,
@@ -230,6 +232,75 @@ const messagesRef = collection(
   "messages"
 
 );
+
+/* ==========================================
+   NOTIFICACIONES PUSH EN SEGUNDO PLANO
+========================================== */
+
+const ROLITAS_VAPID_PUBLIC_KEY =
+  "BHjsN1n94AiU5w2Nhvqu5pRqiUYShTnzS3lFSVJ67s03ABzgEm1kz0unOaqQeJx556bAg5XhmQHqrTETdvhhwJU";
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map(char => char.charCodeAt(0)));
+}
+
+async function getPushDeviceId(endpoint) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function enableRolitasPush() {
+  if (!currentUser || !isAllowedChatUser(currentUser)) {
+    throw new Error("Inicia sesión con una cuenta autorizada para activar las notificaciones.");
+  }
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    throw new Error("Este navegador no admite notificaciones push.");
+  }
+  if (!window.isSecureContext || Notification.permission !== "granted") {
+    throw new Error("Se necesita permiso de notificaciones y una conexión HTTPS.");
+  }
+
+  const registration = await navigator.serviceWorker.register("/service-worker.js");
+  await navigator.serviceWorker.ready;
+  let subscription = await registration.pushManager.getSubscription();
+
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(ROLITAS_VAPID_PUBLIC_KEY)
+    });
+  }
+
+  const deviceId = await getPushDeviceId(subscription.endpoint);
+  await setDoc(
+    doc(db, "pushSubscriptions", currentUser.uid, "devices", deviceId),
+    {
+      subscription: subscription.toJSON(),
+      updatedAt: serverTimestamp(),
+      userAgent: navigator.userAgent.slice(0, 300)
+    },
+    { merge: true }
+  );
+
+  window.rolitasWebPushReady = true;
+  window.dispatchEvent(new CustomEvent("rolitas:push-ready"));
+  return true;
+}
+
+window.addEventListener("rolitas:enable-push", async () => {
+  const feedback = document.querySelector(".rolitas-push-feedback");
+  try {
+    await enableRolitasPush();
+    if (feedback) feedback.textContent = "¡Listo! Este dispositivo ya puede recibir mensajes aunque cierres la página.";
+  } catch (error) {
+    console.error("No se pudo activar Web Push:", error);
+    if (feedback) feedback.textContent = error.message || "No se pudieron activar las notificaciones push.";
+  }
+});
+
 
 /* ==========================================
 
@@ -1556,6 +1627,32 @@ function createAttachmentElement(attachment, messageId, senderUid) {
 ========================================== */
 
 let currentUser = null;
+
+async function notifyPeerAboutMessage(messageData, messageId) {
+  try {
+    if (!currentUser || !isAllowedChatUser(currentUser)) return;
+    const idToken = await getIdToken(currentUser);
+    const response = await fetch("/.netlify/functions/send-push", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${idToken}`
+      },
+      body: JSON.stringify({
+        messageId,
+        text: String(messageData.text || (messageData.attachment?.name ? `📎 ${messageData.attachment.name}` : "Te ha enviado un mensaje.")).slice(0, 180),
+        senderName: String(messageData.senderName || getOwnVisibleName()).slice(0, 60)
+      })
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      console.warn("No se pudo enviar la notificación push:", result.error || response.status);
+    }
+  } catch (error) {
+    console.warn("Error enviando la notificación push:", error);
+  }
+}
+
 
 let stopMessagesListener = null;
 
@@ -4577,6 +4674,7 @@ sendForm?.addEventListener("submit", async (event) => {
 
       // No usar await: el mensaje aparece desde la caché local de Firestore.
       const sendPromise = addDoc(messagesRef, messageData);
+      sendPromise.then(messageRef => notifyPeerAboutMessage(messageData, messageRef.id)).catch(() => {});
       scrollToLatestAfterSend();
 
       sendPromise.catch((error) => {
@@ -4653,7 +4751,7 @@ sendForm?.addEventListener("submit", async (event) => {
 
       const downloadURL = await getDownloadURL(fileRef);
 
-      await addDoc(messagesRef, {
+      const attachmentMessageData = {
 
         text: index === 0 ? text : "",
 
@@ -4683,7 +4781,10 @@ sendForm?.addEventListener("submit", async (event) => {
 
         ...(index === 0 && replyingTo ? { replyTo: { ...replyingTo } } : {})
 
-      });
+      };
+
+      const attachmentMessageRef = await addDoc(messagesRef, attachmentMessageData);
+      notifyPeerAboutMessage(attachmentMessageData, attachmentMessageRef.id);
       scrollToLatestAfterSend();
 
     }
