@@ -1154,24 +1154,21 @@ const defaultCustomization = {
 };
 
 let customization = { ...defaultCustomization };
+// URL temporal que representa el último fondo confirmado por Firebase.
+let lastSavedWallpaperURL = "";
 
 function saveCustomization() {
-  // El fondo pertenece al perfil Firebase de cada cuenta.
-  // localStorage conserva únicamente preferencias visuales no sensibles.
   try {
-    localStorage.setItem(
-      CUSTOMIZATION_KEY,
-      JSON.stringify({
-        accent: customization.accent,
-        theme: customization.theme
-      })
-    );
+    // Nunca guardar URLs blob: ni el fondo en localStorage.
+    // Firebase Storage + profiles/{uid}.wallpaperPath son la fuente permanente.
+    localStorage.setItem(CUSTOMIZATION_KEY, JSON.stringify({
+      accent: customization.accent,
+      theme: customization.theme
+    }));
   } catch (error) {
     console.warn("No se pudieron guardar las preferencias visuales.", error);
   }
 }
-
-let currentWallpaperPreviewUrl = "";
 
 function applyCustomization() {
   const root = document.documentElement;
@@ -1230,24 +1227,28 @@ function loadCustomization() {
   applyCustomization();
 }
 
-/* Firebase es la única fuente del fondo: se restaura al iniciar sesión
-   y se sincroniza entre los dos dispositivos. */
-function applySyncedWallpaper(wallpaperURL) {
-  const nextUrl = String(wallpaperURL || "");
-  if (currentWallpaperPreviewUrl) {
-    URL.revokeObjectURL(currentWallpaperPreviewUrl);
-    currentWallpaperPreviewUrl = "";
-  }
-  customization.wallpaper = nextUrl;
-  applyCustomization();
-}
-
+/* chat.js descarga el archivo privado con Firebase Auth y entrega una URL blob
+   nueva en cada sesión. Nunca persistimos esa URL temporal en localStorage. */
 window.addEventListener("rolitas:wallpaper-saved", event => {
-  applySyncedWallpaper(event.detail?.wallpaperURL || "");
+  const wallpaperURL = String(event.detail?.wallpaperURL || "");
+  if (!wallpaperURL) return;
+  lastSavedWallpaperURL = wallpaperURL;
+  customization.wallpaper = wallpaperURL;
+  applyCustomization();
 });
 
 window.addEventListener("rolitas:wallpaper-cleared", () => {
-  applySyncedWallpaper("");
+  lastSavedWallpaperURL = "";
+  customization.wallpaper = "";
+  applyCustomization();
+  saveCustomization();
+});
+
+window.addEventListener("rolitas:wallpaper-error", event => {
+  console.error("No se pudo guardar el fondo:", event.detail?.message || "Error desconocido");
+  customization.wallpaper = lastSavedWallpaperURL;
+  applyCustomization();
+  alert(event.detail?.message || "No se pudo guardar el fondo en Firebase. Inténtalo de nuevo.");
 });
 
 wallpaperUpload?.addEventListener("change", event => {
@@ -1293,12 +1294,12 @@ wallpaperUpload?.addEventListener("change", event => {
           alert("No se pudo preparar la imagen de fondo.");
           return;
         }
-        if (currentWallpaperPreviewUrl) URL.revokeObjectURL(currentWallpaperPreviewUrl);
-        currentWallpaperPreviewUrl = URL.createObjectURL(blob);
-        customization.wallpaper = currentWallpaperPreviewUrl;
+        const previewURL = URL.createObjectURL(blob);
+        customization.wallpaper = previewURL;
         applyCustomization();
 
-        // chat.js guarda el archivo privado en Storage y su ruta en profiles/{uid}.
+        // La vista previa es temporal. Solo se considera permanente cuando
+        // chat.js confirma la subida y devuelve rolitas:wallpaper-saved.
         window.dispatchEvent(new CustomEvent("rolitas:wallpaper-selected", {
           detail: { blob, contentType: "image/jpeg" }
         }));
@@ -1508,13 +1509,12 @@ resetCustomizationButton?.addEventListener("click", async () => {
   if (!confirmed) return;
 
   customization = { ...defaultCustomization };
-
+  lastSavedWallpaperURL = "";
   applyCustomization();
   saveCustomization();
 
-  // Quitar el fondo también del perfil Firebase para que no reaparezca
-  // al volver a iniciar sesión o abrir la app en otro dispositivo.
-  window.dispatchEvent(new CustomEvent("rolitas:wallpaper-remove"));
+  // Elimina la referencia persistente del fondo en el perfil de Firebase.
+  window.dispatchEvent(new CustomEvent("rolitas:wallpaper-clear"));
 
   if (wallpaperUpload) {
     wallpaperUpload.value = "";

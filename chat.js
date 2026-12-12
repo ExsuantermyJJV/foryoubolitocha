@@ -339,10 +339,7 @@ function invalidatePrivateProfileMediaUrl(storagePath) {
 }
 
 async function dispatchPrivateWallpaper(path) {
-  if (!path) {
-    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-cleared"));
-    return;
-  }
+  if (!path) return;
   try {
     const wallpaperURL = await getPrivateProfileMediaUrl(path);
     window.dispatchEvent(new CustomEvent("rolitas:wallpaper-saved", {
@@ -350,9 +347,6 @@ async function dispatchPrivateWallpaper(path) {
     }));
   } catch (error) {
     console.error("No se pudo cargar el fondo privado:", error);
-    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-error", {
-      detail: { message: error?.message || "No se pudo cargar el fondo guardado." }
-    }));
   }
 }
 
@@ -384,23 +378,22 @@ window.addEventListener("rolitas:wallpaper-selected", async event => {
   }
 });
 
-window.addEventListener("rolitas:wallpaper-remove", async () => {
+// Quitar el fondo también elimina su referencia persistente del perfil.
+// El objeto permanece privado en Storage; no se vuelve público ni se altera ninguna regla.
+window.addEventListener("rolitas:wallpaper-clear", async () => {
   const user = auth.currentUser;
   if (!user || !isAllowedChatUser(user)) return;
   try {
-    const wallpaperPath = `profiles/${user.uid}/wallpaper.jpg`;
-    invalidatePrivateProfileMediaUrl(wallpaperPath);
-    await setDoc(doc(db, "profiles", user.uid), {
-      uid: user.uid,
-      wallpaperPath: null,
-      wallpaperURL: null,
+    await updateDoc(doc(db, "profiles", user.uid), {
+      wallpaperPath: deleteField(),
+      wallpaperURL: deleteField(),
       updatedAt: serverTimestamp()
-    }, { merge: true });
+    });
     window.dispatchEvent(new CustomEvent("rolitas:wallpaper-cleared"));
   } catch (error) {
-    console.error("No se pudo quitar el fondo sincronizado:", error);
+    console.error("No se pudo quitar el fondo guardado:", error);
     window.dispatchEvent(new CustomEvent("rolitas:wallpaper-error", {
-      detail: { message: error?.message || "No se pudo quitar el fondo de la nube." }
+      detail: { message: error?.message || "No se pudo quitar el fondo de Firebase." }
     }));
   }
 });
@@ -2823,12 +2816,12 @@ function startProfileSync(user) {
   startPeerNicknameSync(user, otherUid);
   stopOwnProfileListener = onSnapshot(doc(db, "profiles", user.uid), snapshot => {
     ownProfile = snapshot.exists() ? snapshot.data() : null;
-    // El mismo path puede sobrescribirse; invalida la copia en memoria en
-    // cada actualización del perfil antes de volver a descargarlo.
     if (ownProfile?.wallpaperPath) {
-      invalidatePrivateProfileMediaUrl(ownProfile.wallpaperPath);
+      dispatchPrivateWallpaper(ownProfile.wallpaperPath);
+    } else {
+      // Si el perfil no tiene ruta guardada, no conservar un fondo antiguo local.
+      window.dispatchEvent(new CustomEvent("rolitas:wallpaper-cleared"));
     }
-    dispatchPrivateWallpaper(ownProfile?.wallpaperPath || null);
     const profileReady = Boolean(ownProfile?.displayName);
     if (room) room.hidden = !profileReady;
     if (profileOnboarding) profileOnboarding.hidden = profileReady;
