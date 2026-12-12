@@ -281,6 +281,47 @@ function clearPrivateChatMediaCache() {
 // Firestore almacena rutas (photoPath / wallpaperPath), nunca download URLs.
 const privateProfileUrlCache = new Map();
 const privateProfilePromiseCache = new Map();
+const PROFILE_MEDIA_CACHE_TTL = 3 * 24 * 60 * 60 * 1000; // 3 días
+
+async function readCachedProfileMedia(uid, path) {
+  const database = await openWallpaperCacheDb();
+  if (!database) return null;
+  return new Promise(resolve => {
+    const request = database.transaction(PROFILE_MEDIA_CACHE_STORE, "readonly")
+      .objectStore(PROFILE_MEDIA_CACHE_STORE).get(`${uid}:${path}`);
+    request.onsuccess = () => {
+      const entry = request.result;
+      if (!entry || Date.now() - entry.savedAt > PROFILE_MEDIA_CACHE_TTL || !(entry.blob instanceof Blob)) {
+        if (entry) deleteCachedProfileMedia(uid, path);
+        resolve(null);
+        return;
+      }
+      resolve(entry.blob);
+    };
+    request.onerror = () => resolve(null);
+  });
+}
+
+async function writeCachedProfileMedia(uid, path, blob) {
+  const database = await openWallpaperCacheDb();
+  if (!database || !(blob instanceof Blob)) return;
+  return new Promise(resolve => {
+    const request = database.transaction(PROFILE_MEDIA_CACHE_STORE, "readwrite")
+      .objectStore(PROFILE_MEDIA_CACHE_STORE)
+      .put({ key: `${uid}:${path}`, uid, path, blob, savedAt: Date.now() });
+    request.onsuccess = request.onerror = () => resolve();
+  });
+}
+
+async function deleteCachedProfileMedia(uid, path) {
+  const database = await openWallpaperCacheDb();
+  if (!database) return;
+  return new Promise(resolve => {
+    const request = database.transaction(PROFILE_MEDIA_CACHE_STORE, "readwrite")
+      .objectStore(PROFILE_MEDIA_CACHE_STORE).delete(`${uid}:${path}`);
+    request.onsuccess = request.onerror = () => resolve();
+  });
+}
 
 async function getPrivateProfileMediaUrl(storagePath) {
   if (!currentUser || !isAllowedChatUser(currentUser)) {
@@ -303,7 +344,19 @@ async function getPrivateProfileMediaUrl(storagePath) {
   let pending = privateProfilePromiseCache.get(storagePath);
   if (!pending) {
     pending = (async () => {
+      const uid = currentUser.uid;
+      // Primero intenta la caché persistente: el avatar aparece tras refrescar
+      // sin esperar una nueva descarga de Firebase Storage.
+      const cachedBlob = await readCachedProfileMedia(uid, storagePath);
+      if (cachedBlob && currentUser?.uid === uid) {
+        const cachedUrl = URL.createObjectURL(cachedBlob);
+        privateProfileUrlCache.set(storagePath, cachedUrl);
+        return cachedUrl;
+      }
+
       const blob = await downloadPrivateStorageObject(storagePath, "profiles");
+      if (currentUser?.uid !== uid) throw new Error("La sesión cambió durante la descarga del perfil.");
+      await writeCachedProfileMedia(uid, storagePath, blob);
       const objectUrl = URL.createObjectURL(blob);
       privateProfileUrlCache.set(storagePath, objectUrl);
       return objectUrl;
@@ -336,17 +389,131 @@ function invalidatePrivateProfileMediaUrl(storagePath) {
   if (oldUrl) URL.revokeObjectURL(oldUrl);
   privateProfileUrlCache.delete(storagePath);
   privateProfilePromiseCache.delete(storagePath);
+  const uid = String(storagePath || "").split("/")[1];
+  if (uid) deleteCachedProfileMedia(uid, storagePath);
+}
+
+// Caché temporal local del fondo (IndexedDB): permite pintarlo inmediatamente
+// tras refrescar o volver a entrar. El archivo sigue siendo privado en Firebase.
+const WALLPAPER_CACHE_DB = "nuestras-rolitas-private-cache";
+const WALLPAPER_CACHE_STORE = "wallpapers";
+const PROFILE_MEDIA_CACHE_STORE = "profile-media";
+const WALLPAPER_CACHE_TTL = 3 * 24 * 60 * 60 * 1000; // 3 días
+let wallpaperCacheDbPromise = null;
+
+function openWallpaperCacheDb() {
+  if (!("indexedDB" in window)) return Promise.resolve(null);
+  if (!wallpaperCacheDbPromise) {
+    wallpaperCacheDbPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open(WALLPAPER_CACHE_DB, 2);
+      request.onupgradeneeded = () => {
+        const database = request.result;
+        if (!database.objectStoreNames.contains(WALLPAPER_CACHE_STORE)) {
+          database.createObjectStore(WALLPAPER_CACHE_STORE, { keyPath: "key" });
+        }
+        if (!database.objectStoreNames.contains(PROFILE_MEDIA_CACHE_STORE)) {
+          database.createObjectStore(PROFILE_MEDIA_CACHE_STORE, { keyPath: "key" });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    }).catch(error => {
+      console.warn("Caché temporal del fondo no disponible:", error);
+      wallpaperCacheDbPromise = null;
+      return null;
+    });
+  }
+  return wallpaperCacheDbPromise;
+}
+
+async function readCachedWallpaper(uid, path) {
+  const database = await openWallpaperCacheDb();
+  if (!database) return null;
+  return new Promise(resolve => {
+    const request = database.transaction(WALLPAPER_CACHE_STORE, "readonly")
+      .objectStore(WALLPAPER_CACHE_STORE).get(`${uid}:${path}`);
+    request.onsuccess = () => {
+      const entry = request.result;
+      if (!entry || Date.now() - entry.savedAt > WALLPAPER_CACHE_TTL || !(entry.blob instanceof Blob)) {
+        if (entry) deleteCachedWallpaper(uid, path);
+        resolve(null);
+        return;
+      }
+      resolve(entry.blob);
+    };
+    request.onerror = () => resolve(null);
+  });
+}
+
+async function writeCachedWallpaper(uid, path, blob) {
+  const database = await openWallpaperCacheDb();
+  if (!database || !(blob instanceof Blob)) return;
+  return new Promise(resolve => {
+    const request = database.transaction(WALLPAPER_CACHE_STORE, "readwrite")
+      .objectStore(WALLPAPER_CACHE_STORE)
+      .put({ key: `${uid}:${path}`, uid, path, blob, savedAt: Date.now() });
+    request.onsuccess = () => resolve();
+    request.onerror = () => resolve();
+  });
+}
+
+async function deleteCachedWallpaper(uid, path) {
+  const database = await openWallpaperCacheDb();
+  if (!database) return;
+  return new Promise(resolve => {
+    const request = database.transaction(WALLPAPER_CACHE_STORE, "readwrite")
+      .objectStore(WALLPAPER_CACHE_STORE).delete(`${uid}:${path}`);
+    request.onsuccess = request.onerror = () => resolve();
+  });
+}
+
+async function deleteUserWallpaperCache(uid) {
+  const database = await openWallpaperCacheDb();
+  if (!database) return;
+  return new Promise(resolve => {
+    const transaction = database.transaction(WALLPAPER_CACHE_STORE, "readwrite");
+    const store = transaction.objectStore(WALLPAPER_CACHE_STORE);
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (cursor.value?.uid === uid) cursor.delete();
+      cursor.continue();
+    };
+    transaction.oncomplete = transaction.onerror = () => resolve();
+  });
+}
+
+function publishWallpaperBlob(blob, path) {
+  const oldUrl = privateProfileUrlCache.get(path);
+  if (oldUrl) URL.revokeObjectURL(oldUrl);
+  const wallpaperURL = URL.createObjectURL(blob);
+  privateProfileUrlCache.set(path, wallpaperURL);
+  window.dispatchEvent(new CustomEvent("rolitas:wallpaper-saved", {
+    detail: { wallpaperURL, wallpaperPath: path }
+  }));
 }
 
 async function dispatchPrivateWallpaper(path) {
-  if (!path) return;
+  if (!path || !currentUser || !isAllowedChatUser(currentUser)) return;
+  const uid = currentUser.uid;
+
+  // Primero se muestra la copia local sin esperar a Firebase.
   try {
-    const wallpaperURL = await getPrivateProfileMediaUrl(path);
-    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-saved", {
-      detail: { wallpaperURL, wallpaperPath: path }
-    }));
+    const cachedBlob = await readCachedWallpaper(uid, path);
+    if (cachedBlob && currentUser?.uid === uid) publishWallpaperBlob(cachedBlob, path);
   } catch (error) {
-    console.error("No se pudo cargar el fondo privado:", error);
+    console.warn("No se pudo leer el fondo temporal:", error);
+  }
+
+  // Después se comprueba Firebase para obtener la versión más reciente.
+  try {
+    const freshBlob = await downloadPrivateStorageObject(path, "profiles");
+    if (currentUser?.uid !== uid) return;
+    await writeCachedWallpaper(uid, path, freshBlob);
+    if (currentUser?.uid === uid) publishWallpaperBlob(freshBlob, path);
+  } catch (error) {
+    console.error("No se pudo actualizar el fondo privado desde Firebase:", error);
   }
 }
 
@@ -360,6 +527,7 @@ window.addEventListener("rolitas:wallpaper-selected", async event => {
   let operation = "subida a Firebase Storage";
   try {
     invalidatePrivateProfileMediaUrl(wallpaperPath);
+    await deleteCachedWallpaper(user.uid, wallpaperPath);
     const fileRef = storageRef(storage, wallpaperPath);
     await uploadBytes(fileRef, blob, {
       contentType: "image/jpeg",
@@ -398,6 +566,8 @@ window.addEventListener("rolitas:wallpaper-clear", async () => {
   const user = auth.currentUser;
   if (!user || !isAllowedChatUser(user)) return;
   try {
+    await deleteCachedWallpaper(user.uid, `profiles/${user.uid}/wallpaper.jpg`);
+    invalidatePrivateProfileMediaUrl(`profiles/${user.uid}/wallpaper.jpg`);
     await updateDoc(doc(db, "profiles", user.uid), {
       wallpaperPath: deleteField(),
       wallpaperURL: deleteField(),
@@ -931,7 +1101,8 @@ function ensureReplyComposer() {
 
     .chat-reply-quote span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;opacity:.8}
 
-    .chat-bubble{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:pan-y}
+    .chat-bubble{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:pan-y;-webkit-user-select:none;user-select:none}
+    .chat-bubble *:not(button):not(input):not(textarea){-webkit-user-select:none;user-select:none}
 
     .chat-bubble:active{filter:brightness(.985)}
 
@@ -4432,16 +4603,26 @@ function renderMessages(docs, { initial = false } = {}) {
     let pointerStartX = 0;
     let pointerStartY = 0;
 
-    // En computador también se puede abrir con clic derecho.
+    // En computador: clic derecho abre reacciones y bloquea el menú
+    // nativo del navegador sobre el contenido del mensaje.
+    // En móvil: mantener pulsado abre el mismo menú.
     bubble.addEventListener("contextmenu", (event) => {
-      if (event.target.closest("button")) return;
+      if (event.target.closest("button, a, input, textarea")) return;
       event.preventDefault();
+      event.stopPropagation();
+      longPressTriggered = true;
       closeReactionPickers(reactionPicker);
       placeReactionPicker();
     });
 
+    bubble.addEventListener("selectstart", (event) => {
+      if (!event.target.closest("button, input, textarea")) event.preventDefault();
+    });
+
     bubble.addEventListener("pointerdown", (event) => {
-      if (event.target.closest("button")) return;
+      if (event.target.closest("button, a, input, textarea")) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+
       longPressTriggered = false;
       pointerStartX = event.clientX;
       pointerStartY = event.clientY;
@@ -4450,7 +4631,7 @@ function renderMessages(docs, { initial = false } = {}) {
         longPressTriggered = true;
         closeReactionPickers(reactionPicker);
         placeReactionPicker();
-      }, 400);
+      }, 550);
     });
 
     const cancelLongPress = () => {
@@ -4459,13 +4640,14 @@ function renderMessages(docs, { initial = false } = {}) {
     };
 
     bubble.addEventListener("pointermove", (event) => {
-      if (Math.abs(event.clientX - pointerStartX) > 10 || Math.abs(event.clientY - pointerStartY) > 10) {
+      if (Math.abs(event.clientX - pointerStartX) > 12 ||
+          Math.abs(event.clientY - pointerStartY) > 12) {
         cancelLongPress();
       }
     }, { passive: true });
     bubble.addEventListener("pointerup", cancelLongPress);
-    bubble.addEventListener("pointerleave", cancelLongPress);
     bubble.addEventListener("pointercancel", cancelLongPress);
+
     bubble.addEventListener("click", (event) => {
       if (event.target.closest("button")) return;
       if (longPressTriggered) {
@@ -5833,7 +6015,12 @@ async function startAuthSession() {
   }
 
   onAuthStateChanged(auth, async (user) => {
-  if (!user) { clearPrivateChatMediaCache(); clearPrivateProfileMediaCache(); }
+  const previousUid = currentUser?.uid;
+  if (!user) {
+    clearPrivateChatMediaCache();
+    clearPrivateProfileMediaCache();
+    if (previousUid) await deleteUserWallpaperCache(previousUid);
+  }
 
 
   stopPresenceTracking();
