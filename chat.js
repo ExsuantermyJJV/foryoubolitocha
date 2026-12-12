@@ -315,7 +315,7 @@ async function getRolitasPushRegistration() {
 
 async function createOrRefreshRolitasSubscription(registration, user) {
   const expectedKey = urlBase64ToUint8Array(ROLITAS_VAPID_PUBLIC_KEY);
-  const migrationKey = "rolitas-vapid-subscription-migrated-v2";
+  const migrationKey = "rolitas-vapid-subscription-migrated-v3";
   let subscription = await registration.pushManager.getSubscription();
 
   // Fuerza una renovación única después del cambio de claves VAPID.
@@ -391,7 +391,7 @@ async function refreshRolitasPushStatus() {
     if (currentUser?.uid !== user.uid) return;
 
     const subscription = await registration.pushManager.getSubscription();
-    const migrationDone = localStorage.getItem("rolitas-vapid-subscription-migrated-v2") === "1";
+    const migrationDone = localStorage.getItem("rolitas-vapid-subscription-migrated-v3") === "1";
 
     if (!subscription || !migrationDone) {
       setRolitasPushBannerState({
