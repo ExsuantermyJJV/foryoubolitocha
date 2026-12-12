@@ -5583,6 +5583,10 @@ sendForm?.addEventListener("submit", async (event) => {
 
       const fileRef = storageRef(storage, path);
 
+      // Reservar un ID estable antes de subir el archivo.
+      // Los reintentos reutilizan este mismo documento.
+      const attachmentMessageRef = doc(messagesRef);
+
       if (sendError) {
 
         sendError.textContent = `Subiendo ${index + 1} de ${selectedFiles.length}: ${file.name}`;
@@ -5635,7 +5639,9 @@ sendForm?.addEventListener("submit", async (event) => {
 
       };
 
-      const attachmentMessageRef = await addDoc(messagesRef, attachmentMessageData);
+      // Guardar en el ID reservado evita crear otro documento al reintentar.
+      await setDoc(attachmentMessageRef, attachmentMessageData);
+
       notifyPeerAboutMessage(attachmentMessageData, attachmentMessageRef.id);
       scrollToLatestAfterSend();
 

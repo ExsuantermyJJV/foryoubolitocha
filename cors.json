@@ -1,12 +1,7 @@
 ﻿[
   {
-    "origin": [
-      "https://foryoubollitocha.netlify.app"
-    ],
-    "method": [
-      "GET",
-      "HEAD"
-    ],
+    "origin": ["https://foryoubolitocha.netlify.app"],
+    "method": ["GET", "HEAD"],
     "responseHeader": [
       "Content-Type",
       "Content-Length",
