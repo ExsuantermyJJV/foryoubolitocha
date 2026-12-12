@@ -2035,3 +2035,127 @@
   font-size: 16px !important;
   -webkit-text-size-adjust: 100%;
 }
+
+
+/* ==========================================================
+   SAFARI iOS — AJUSTES DE COMPATIBILIDAD Y VISOR DE FOTOS
+   Complemento seguro: conserva el diseño existente.
+   ========================================================== */
+
+.firebase-chat,
+.firebase-chat *,
+.firebase-chat *::before,
+.firebase-chat *::after {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.firebase-chat {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  min-width: 0;
+}
+
+/* Safari hace zoom automático al enfocar campos con fuente menor a 16px.
+   Se aplica solo en pantallas táctiles para evitar el zoom involuntario. */
+@media (max-width: 600px) {
+  .firebase-chat input:not([type="file"]),
+  .firebase-chat textarea,
+  .firebase-chat select {
+    font-size: 16px !important;
+  }
+
+  .firebase-chat .chat-send-form {
+    padding-bottom: max(2px, env(safe-area-inset-bottom));
+  }
+
+  .firebase-chat .chat-send-form button,
+  .firebase-chat .chat-attach-button,
+  .firebase-chat .chat-view-once-toggle,
+  .firebase-chat .chat-attachment-cancel,
+  .firebase-chat .chat-logout {
+    touch-action: manipulation;
+  }
+
+  .firebase-chat .chat-messages {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+    scroll-padding-bottom: 12px;
+  }
+
+  .firebase-chat .chat-bubble,
+  .firebase-chat .chat-attachment,
+  .firebase-chat .chat-view-once-card {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Visor de ampliación de foto de perfil: área útil real de Safari,
+   incluyendo notch, Dynamic Island y zona inferior del iPhone. */
+.rolitas-photo-viewer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  box-sizing: border-box;
+  padding:
+    max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rolitas-photo-viewer-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(90vw, 560px);
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px);
+  object-fit: contain;
+  object-position: center;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  touch-action: pinch-zoom;
+}
+
+.rolitas-photo-viewer-close {
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 2;
+  min-width: 44px;
+  min-height: 44px;
+  touch-action: manipulation;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* Fallback para Safari antiguo sin unidades dvh. */
+@supports not (height: 100dvh) {
+  .rolitas-photo-viewer {
+    height: 100vh;
+  }
+
+  .rolitas-photo-viewer-image {
+    max-height: calc(100vh - 64px);
+  }
+}
+
+/* Evita que el contenido de la página se desplace detrás del visor. */
+body.rolitas-photo-viewer-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rolitas-photo-viewer,
+  .rolitas-photo-viewer * {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}

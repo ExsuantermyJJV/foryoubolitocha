@@ -1840,11 +1840,37 @@ function openRolitasPhotoViewer(url, alt = "Foto de perfil") {
     const style = document.createElement("style");
     style.id = "rolitas-photo-viewer-styles";
     style.textContent = `
-      .rolitas-photo-viewer{position:fixed;inset:0;z-index:110000;display:grid;place-items:center;padding:24px;background:rgba(8,5,12,.88);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+      .rolitas-photo-viewer{
+        position:fixed;inset:0;z-index:110000;display:grid;place-items:center;
+        width:100%;height:100%;height:100dvh;box-sizing:border-box;overflow:auto;
+        padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right))
+          max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+        background:rgba(8,5,12,.90);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+        overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+      }
       .rolitas-photo-viewer[hidden]{display:none!important}
-      .rolitas-photo-viewer-image{display:block;max-width:min(88vw,560px);max-height:78vh;width:auto;height:auto;object-fit:contain;border-radius:18px;box-shadow:0 18px 60px rgba(0,0,0,.4)}
-      .rolitas-photo-viewer-close{position:absolute;top:max(18px,env(safe-area-inset-top));right:18px;width:42px;height:42px;border:1px solid rgba(255,255,255,.25);border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:29px;line-height:1;cursor:pointer}
-      .rolitas-photo-viewer-open{overflow:hidden}
+      .rolitas-photo-viewer-image{
+        display:block;width:auto;height:auto;max-width:min(90vw,560px);
+        max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 48px);
+        object-fit:contain;object-position:center;border-radius:18px;
+        box-shadow:0 18px 60px rgba(0,0,0,.4);
+        -webkit-user-select:none;user-select:none;-webkit-user-drag:none;touch-action:pinch-zoom;
+      }
+      .rolitas-photo-viewer-close{
+        position:absolute;top:max(16px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));
+        z-index:2;display:grid;place-items:center;width:44px;height:44px;min-width:44px;min-height:44px;
+        border:1px solid rgba(255,255,255,.25);border-radius:50%;background:rgba(255,255,255,.14);
+        color:#fff;font-size:29px;line-height:1;cursor:pointer;touch-action:manipulation;
+        -webkit-appearance:none;appearance:none;
+      }
+      body.rolitas-photo-viewer-open{overflow:hidden;overscroll-behavior:none}
+      @supports not (height:100dvh){
+        .rolitas-photo-viewer{height:100vh}
+        .rolitas-photo-viewer-image{max-height:calc(100vh - 64px)}
+      }
+      @media(prefers-reduced-motion:reduce){
+        .rolitas-photo-viewer,.rolitas-photo-viewer *{animation:none!important;transition:none!important}
+      }
     `;
     document.head.appendChild(style);
   }
