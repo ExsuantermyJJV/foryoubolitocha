@@ -445,6 +445,38 @@ async function readCachedWallpaper(uid, path) {
   });
 }
 
+// Restaura el último fondo privado de esta cuenta apenas Firebase confirma
+// la identidad, sin esperar a que Firestore entregue wallpaperPath.
+// La clave incluye el UID y la ruta se valida antes de mostrar el Blob.
+async function restoreCachedWallpaperForUser(user) {
+  if (!user?.uid || !isAllowedChatUser(user)) return;
+
+  const uid = user.uid;
+  const database = await openWallpaperCacheDb();
+  if (!database || currentUser?.uid !== uid) return;
+
+  const entry = await new Promise(resolve => {
+    const request = database.transaction(WALLPAPER_CACHE_STORE, "readonly")
+      .objectStore(WALLPAPER_CACHE_STORE).getAll();
+
+    request.onsuccess = () => {
+      const candidates = (request.result || []).filter(item =>
+        item?.uid === uid &&
+        typeof item.path === "string" &&
+        item.path === `profiles/${uid}/wallpaper.jpg` &&
+        item.blob instanceof Blob &&
+        Date.now() - item.savedAt <= WALLPAPER_CACHE_TTL
+      );
+      candidates.sort((a, b) => b.savedAt - a.savedAt);
+      resolve(candidates[0] || null);
+    };
+    request.onerror = () => resolve(null);
+  });
+
+  if (!entry || currentUser?.uid !== uid) return;
+  publishWallpaperBlob(entry.blob, entry.path);
+}
+
 async function writeCachedWallpaper(uid, path, blob) {
   const database = await openWallpaperCacheDb();
   if (!database || !(blob instanceof Blob)) return;
@@ -6037,6 +6069,14 @@ async function startAuthSession() {
   stopProfileSync();
 
   currentUser = user;
+
+  // Pintar primero la copia IndexedDB de esta cuenta. Firestore y Storage
+  // sincronizan en segundo plano y actualizan el fondo si hay una versión nueva.
+  if (user && isAllowedChatUser(user)) {
+    void restoreCachedWallpaperForUser(user);
+  } else {
+    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-cleared"));
+  }
 
   if (stopMessagesListener) {
 
