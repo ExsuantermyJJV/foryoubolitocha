@@ -1815,23 +1815,50 @@ function ensureViewOnceViewer() {
 
   viewOnceOverlay.append(close, mediaHost, caption);
   document.body.appendChild(viewOnceOverlay);
-  viewOnceOverlay._show = ({ url, type, name }) => {
-    mediaHost.replaceChildren();
-    let media;
-    if (type.startsWith("video/")) {
-      media = document.createElement("video");
+  // Prepara el recurso fuera del visor y confirma que el navegador puede
+  // decodificarlo antes de consumir la visualización única en Firestore.
+  viewOnceOverlay._prepare = async ({ url, type, name }) => {
+    const isVideo = type.startsWith("video/");
+    const media = document.createElement(isVideo ? "video" : "img");
+    media.className = "rolitas-once-media";
+    if (isVideo) {
       media.controls = true;
-      media.autoplay = true;
+      media.preload = "auto";
       media.playsInline = true;
       media.setAttribute("controlsList", "nodownload noplaybackrate");
       media.addEventListener("ended", closeViewer, { once: true });
     } else {
-      media = document.createElement("img");
       media.alt = name || "Foto de una sola visualización";
+      media.decoding = "async";
     }
-    media.className = "rolitas-once-media";
-    media.src = url;
-    mediaHost.appendChild(media);
+
+    await new Promise((resolve, reject) => {
+      const readyEvent = isVideo ? "loadeddata" : "load";
+      const cleanup = () => {
+        media.removeEventListener(readyEvent, onReady);
+        media.removeEventListener("error", onError);
+      };
+      const onReady = () => { cleanup(); resolve(); };
+      const onError = () => {
+        cleanup();
+        reject(new Error("El navegador no pudo cargar o decodificar el contenido."));
+      };
+      media.addEventListener(readyEvent, onReady, { once: true });
+      media.addEventListener("error", onError, { once: true });
+      media.src = url;
+      if (isVideo) media.load();
+      else if (media.complete && media.naturalWidth > 0) onReady();
+    });
+
+    if (!isVideo && typeof media.decode === "function") {
+      await media.decode();
+    }
+    return media;
+  };
+
+  viewOnceOverlay._show = ({ media, type }) => {
+    if (!media) throw new Error("El contenido no está preparado para mostrarse.");
+    mediaHost.replaceChildren(media);
     viewOnceOverlay.hidden = false;
     document.body.classList.add("rolitas-view-once-open");
     close.focus();
@@ -1911,31 +1938,49 @@ async function openViewOnceAttachment(messageId, attachment, senderUid) {
     card.setAttribute("aria-busy", "true");
   }
 
+  let preparedMedia = null;
+  let consumedSuccessfully = false;
   try {
-    if (!isSender) {
-      const consumed = await consumeViewOnceMessage(messageId, attachment, senderUid);
-      if (!consumed) {
-        if (sendError) sendError.textContent = "Este contenido ya fue abierto o no está disponible.";
-        // No se muestra el contenido si Firestore no confirma el consumo.
-        return;
-      }
-    }
-
-    // Descargar con la sesión autenticada y las reglas privadas de Storage.
+    // Primero descargar y preparar el archivo privado. Si Storage/CORS falla,
+    // todavía NO se registra viewedBy y la persona puede volver a intentarlo.
     const privateUrl = await getPrivateChatMediaUrl(attachment.storagePath);
-    ensureViewOnceViewer()._show({
+    const viewer = ensureViewOnceViewer();
+    preparedMedia = await viewer._prepare({
       url: privateUrl,
       type: attachment.contentType || "",
       name: attachment.name || "Contenido"
     });
+
+    // Solo después de confirmar que el navegador cargó/decodificó el medio,
+    // consumirlo atómicamente. La transacción evita aperturas en dos equipos.
+    if (!isSender) {
+      const consumed = await consumeViewOnceMessage(messageId, attachment, senderUid);
+      if (!consumed) {
+        if (sendError) sendError.textContent = "Este contenido ya fue abierto o no está disponible.";
+        preparedMedia.removeAttribute("src");
+        if (preparedMedia.tagName === "VIDEO") preparedMedia.load();
+        return;
+      }
+      consumedSuccessfully = true;
+    }
+
+    // Ya está listo y el servidor confirmó la apertura: mostrar sin otra descarga.
+    viewer._show({
+      media: preparedMedia,
+      type: attachment.contentType || ""
+    });
   } catch (error) {
+    if (preparedMedia) {
+      preparedMedia.removeAttribute("src");
+      if (preparedMedia.tagName === "VIDEO") preparedMedia.load();
+    }
     console.error("No se pudo abrir el contenido de una sola visualización:", error);
     if (sendError) {
       sendError.textContent = error?.code === "permission-denied"
         ? "Firebase bloqueó el registro de visualización. Revisa las reglas de Firestore."
         : String(error?.code || "").startsWith("storage/")
           ? describeStorageError(error)
-          : `No se pudo confirmar la apertura: ${error?.message || "error desconocido"}. Por seguridad, el contenido no se mostrará.`;
+          : `No se pudo cargar o confirmar la apertura: ${error?.message || "error desconocido"}. No se consumió la visualización si el archivo no llegó a prepararse.`;
     }
   } finally {
     viewOnceOpening.delete(messageId);
@@ -1944,7 +1989,7 @@ async function openViewOnceAttachment(messageId, attachment, senderUid) {
       // Si falló la transacción, se habilita para permitir reintentar.
       const latest = lastRenderedDocs.find((entry) => entry.id === messageId)?.data();
       const consumed = Boolean(latest?.attachment?.viewedBy?.[currentUser?.uid]);
-      card.disabled = !isSender && (consumed || alreadyViewed);
+      card.disabled = !isSender && (consumedSuccessfully || consumed || alreadyViewed);
       card.removeAttribute("aria-busy");
     }
   }
