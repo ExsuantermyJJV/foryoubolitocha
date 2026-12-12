@@ -980,7 +980,7 @@ updateUnreadBadge(unreadCount);
     <p class="rolitas-push-feedback" role="status" aria-live="polite"></p>`;
   // La invitación se integra en la propia conversación, no como un popup
   // flotante fuera del chat. Se coloca al inicio del área del chat.
-  const chatPromptHost = room || getScreen("messages") || phoneScreen;
+  const chatPromptHost = $("#chat-room") || getScreen("messages") || phoneScreen;
   if (chatPromptHost) chatPromptHost.prepend(pushPrompt);
 
   let promptDismissed = false;
