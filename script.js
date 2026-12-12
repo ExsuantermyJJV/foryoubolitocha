@@ -528,6 +528,10 @@ function goBack() {
 function goHome() {
   if (!rolitasAuthResolved) return;
   appHistory = [];
+  if (rolitasAuthenticated && currentApp === "home") {
+    window.dispatchEvent(new CustomEvent("rolitas:launcher-home"));
+    return;
+  }
   showScreen(rolitasAuthenticated ? "home" : "messages");
 }
 
@@ -575,6 +579,493 @@ homeIndicator?.addEventListener("keydown", event => {
     goHome();
   }
 });
+
+
+
+/* 5. LAUNCHER: DOS PANTALLAS Y GESTOS NATURALES */
+(function initRolitasLauncher() {
+  const home = $("#phone-home");
+  const viewport = $("#launcher-viewport");
+  const pagesHost = $("#launcher-pages");
+  const dotsHost = $("#launcher-page-dots");
+  const templates = $("#launcher-app-templates");
+  if (!home || !viewport || !pagesHost || !templates) return;
+
+  const STORAGE_KEY = "nuestrasRolitas.launcher.v6";
+  const PAGE_COUNT = 2;
+  const PAGE_CAPACITY = 9;
+  const MAIN_PAGE = 0;
+  const LONG_PRESS_MS = 420;
+  const EDGE_SWITCH_DELAY = 650;
+  const appNodes = new Map();
+  const defaultOrder = [];
+
+  [...templates.content.querySelectorAll(".app-icon[data-open-app]")].forEach(node => {
+    const id = node.dataset.openApp;
+    if (!id || appNodes.has(id)) return;
+    appNodes.set(id, node);
+    defaultOrder.push(id);
+  });
+
+  const widgetTemplate = home.querySelector(".home-widget")?.cloneNode(true) || null;
+  const emptySlots = () => Array(PAGE_CAPACITY).fill(null);
+  const toSlots = page => {
+    const slots = emptySlots();
+    if (!Array.isArray(page)) return slots;
+    // V6 stores exact 3x3 positions. Older versions store compact lists;
+    // migrate those lists left-to-right without losing the app order.
+    if (page.length === PAGE_CAPACITY) {
+      page.forEach((id, index) => { slots[index] = typeof id === "string" && id ? id : null; });
+    } else {
+      page.filter(id => typeof id === "string" && id).slice(0, PAGE_CAPACITY)
+        .forEach((id, index) => { slots[index] = id; });
+    }
+    return slots;
+  };
+
+  const state = {
+    pages: [toSlots(defaultOrder), emptySlots()],
+    currentPage: MAIN_PAGE
+  };
+
+  try {
+    const storedV6 = localStorage.getItem(STORAGE_KEY);
+    const storedV5 = localStorage.getItem("nuestrasRolitas.launcher.v5");
+    const storedV4 = localStorage.getItem("nuestrasRolitas.launcher.v4");
+    const storedV3 = localStorage.getItem("nuestrasRolitas.launcher.v3");
+    const storedV2 = localStorage.getItem("nuestrasRolitas.launcher.v2");
+    const rawSaved = storedV6 || storedV5 || storedV4 || storedV3 || storedV2;
+    const saved = rawSaved ? JSON.parse(rawSaved) : null;
+
+    if (saved && Array.isArray(saved.pages)) {
+      let sourcePages = saved.pages;
+      if (!(storedV6 || saved.layout === "two-page-slots")) {
+        if (sourcePages.length >= 3) {
+          sourcePages = [sourcePages[1] || sourcePages[0] || [], sourcePages[2] || []];
+        } else {
+          sourcePages = [sourcePages[0] || [], sourcePages[1] || []];
+        }
+      }
+      state.pages = [
+        toSlots(sourcePages[0] || []),
+        toSlots(sourcePages[1] || [])
+      ];
+      const previousPage = Number.isInteger(saved.currentPage) ? saved.currentPage : MAIN_PAGE;
+      state.currentPage = previousPage >= 2 ? 1 : clamp(previousPage, 0, 1);
+    }
+  } catch (error) {
+    console.warn("No se pudo recuperar la distribución del teléfono:", error);
+  }
+
+  // Reinsertar aplicaciones base o dinámicas que no estén aún registradas en una casilla.
+  const placed = new Set(state.pages.flat().filter(Boolean));
+  defaultOrder.forEach(id => {
+    if (!placed.has(id)) {
+      const targetPage = state.pages.findIndex(page => page.includes(null));
+      if (targetPage >= 0) state.pages[targetPage][state.pages[targetPage].indexOf(null)] = id;
+    }
+  });
+  state.currentPage = clamp(state.currentPage, 0, PAGE_COUNT - 1);
+
+  function save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        layout: "two-page-slots",
+        version: 6,
+        pages: state.pages,
+        currentPage: state.currentPage,
+        savedAt: Date.now()
+      }));
+    } catch (error) {
+      console.warn("No se pudo guardar la pantalla principal:", error);
+    }
+  }
+
+  function makePage(index) {
+    const page = document.createElement("section");
+    page.className = "launcher-page";
+    page.dataset.launcherPage = String(index);
+    page.setAttribute("aria-label", index === MAIN_PAGE
+      ? "Pantalla principal"
+      : "Pantalla a la derecha");
+    if (index === MAIN_PAGE && widgetTemplate) page.append(widgetTemplate.cloneNode(true));
+    const grid = document.createElement("div");
+    grid.className = "app-grid";
+    grid.dataset.appGrid = String(index);
+    page.append(grid);
+    return page;
+  }
+
+  function decorateIcon(node, id) {
+    node.dataset.launcherId = id;
+    node.draggable = false;
+    node.classList.remove("is-drag-source", "is-drop-before", "is-drop-after", "is-drop-target");
+    node.style.transform = "";
+    node.style.transition = "";
+  }
+
+  function render({ animate = true } = {}) {
+    const previousRects = new Map();
+    if (animate) appNodes.forEach((node, id) => {
+      if (node.isConnected) previousRects.set(id, node.getBoundingClientRect());
+    });
+
+    pagesHost.replaceChildren();
+    state.pages.forEach((slots, index) => {
+      const page = makePage(index);
+      const grid = page.querySelector(".app-grid");
+      for (let slotIndex = 0; slotIndex < PAGE_CAPACITY; slotIndex++) {
+        const id = slots[slotIndex] || null;
+        const cell = document.createElement("div");
+        cell.className = "launcher-slot";
+        cell.dataset.slotIndex = String(slotIndex);
+        cell.dataset.pageIndex = String(index);
+        if (id) {
+          const node = appNodes.get(id);
+          if (node) {
+            decorateIcon(node, id);
+            cell.append(node);
+          } else {
+            cell.classList.add("is-pending-app");
+          }
+        } else {
+          cell.classList.add("is-empty-slot");
+          cell.setAttribute("aria-label", `Casilla vacía ${slotIndex + 1}`);
+        }
+        grid.append(cell);
+      }
+      pagesHost.append(page);
+    });
+
+    updatePagePosition();
+    save();
+
+    if (animate && previousRects.size) requestAnimationFrame(() => {
+      const moved = [];
+      appNodes.forEach((node, id) => {
+        const before = previousRects.get(id);
+        if (!before || !node.isConnected) return;
+        const after = node.getBoundingClientRect();
+        const dx = before.left - after.left;
+        const dy = before.top - after.top;
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+        node.style.transition = "none";
+        node.style.transform = `translate3d(${dx}px,${dy}px,0)`;
+        moved.push(node);
+      });
+      requestAnimationFrame(() => moved.forEach(node => {
+        node.style.transition = "";
+        node.style.transform = "";
+      }));
+    });
+  }
+
+  function registerDynamicIcon(node) {
+    if (!(node instanceof HTMLElement)) return false;
+    const id = node.dataset.openApp;
+    if (!id || !node.matches(".app-icon") || appNodes.has(id)) return false;
+
+    appNodes.set(id, node);
+    decorateIcon(node, id);
+
+    // Si el ID ya estaba guardado, respeta su página y posición exactas.
+    const alreadyPlaced = state.pages.some(page => page.includes(id));
+    if (!alreadyPlaced) {
+      const sourceGrid = node.closest(".app-grid[data-app-grid]");
+      const sourcePage = Number(sourceGrid?.dataset.appGrid);
+      const preferredPage = Number.isInteger(sourcePage) && sourcePage >= 0 && sourcePage < PAGE_COUNT
+        ? sourcePage : MAIN_PAGE;
+      const destinationPage = state.pages[preferredPage].includes(null)
+        ? preferredPage
+        : state.pages.findIndex(page => page.includes(null));
+      if (destinationPage >= 0) {
+        const emptyIndex = state.pages[destinationPage].indexOf(null);
+        state.pages[destinationPage][emptyIndex] = id;
+      }
+    }
+
+    // Reconstruye los dos escritorios incluyendo el icono dinámico recién cargado.
+    render({ animate: false });
+    return true;
+  }
+
+  // Algunos módulos (por ejemplo Cápsula y Juegos) instalan sus iconos
+  // después de inicializar el launcher. Registrarlos evita que desaparezcan
+  // cuando se mueve cualquier otra aplicación.
+  const launcherObserver = new MutationObserver(records => {
+    let foundNewApp = false;
+    records.forEach(record => {
+      record.addedNodes.forEach(added => {
+        if (!(added instanceof Element)) return;
+        if (added.matches(".app-icon[data-open-app]")) {
+          foundNewApp = registerDynamicIcon(added) || foundNewApp;
+        }
+        added.querySelectorAll?.(".app-icon[data-open-app]").forEach(node => {
+          foundNewApp = registerDynamicIcon(node) || foundNewApp;
+        });
+      });
+    });
+  });
+  launcherObserver.observe(pagesHost, { childList: true, subtree: true });
+
+  function updatePagePosition() {
+    pagesHost.style.transform = `translate3d(${-state.currentPage * 100}%,0,0)`;
+    home.classList.toggle("is-secondary-page", state.currentPage === 1);
+    [...(dotsHost?.children || [])].forEach((dot, index) =>
+      dot.classList.toggle("is-active", index === state.currentPage)
+    );
+  }
+
+  if (dotsHost) {
+    dotsHost.replaceChildren();
+    ["Pantalla principal", "Pantalla derecha"].forEach((label, index) => {
+      const dot = document.createElement("span");
+      dot.className = "launcher-dot";
+      dot.setAttribute("aria-label", label);
+      dotsHost.append(dot);
+    });
+  }
+
+  window.addEventListener("rolitas:launcher-home", () => goToPage(MAIN_PAGE));
+
+  function goToPage(index) {
+    const next = clamp(index, 0, PAGE_COUNT - 1);
+    if (next === state.currentPage) return;
+    state.currentPage = next;
+    updatePagePosition();
+    save();
+  }
+
+  function commitMove(id, targetPage, targetSlot) {
+    const sourcePage = state.pages.findIndex(page => page.includes(id));
+    if (sourcePage < 0) return false;
+    const sourceSlot = state.pages[sourcePage].indexOf(id);
+    const pageIndex = clamp(targetPage, 0, PAGE_COUNT - 1);
+    const slotIndex = clamp(targetSlot, 0, PAGE_CAPACITY - 1);
+    if (sourcePage === pageIndex && sourceSlot === slotIndex) return false;
+
+    const targetId = state.pages[pageIndex][slotIndex] || null;
+    state.pages[sourcePage][sourceSlot] = targetId;
+    state.pages[pageIndex][slotIndex] = id;
+    state.currentPage = pageIndex;
+    return true;
+  }
+
+  let pressTimer = null;
+  let press = null;
+  let drag = null;
+  let suppressClickUntil = 0;
+  let edgeTimer = null;
+  let edgeDirection = 0;
+
+  function clearPress() {
+    if (pressTimer) clearTimeout(pressTimer);
+    pressTimer = null;
+    press = null;
+  }
+
+  function clearDropMarkers() {
+    home.querySelectorAll(".is-drop-before,.is-drop-after,.is-drop-target").forEach(node =>
+      node.classList.remove("is-drop-before", "is-drop-after", "is-drop-target")
+    );
+  }
+
+  function updateGhost(event) {
+    if (!drag?.ghost) return;
+    // El centro de la tarjeta visual coincide con el puntero, sin desplazamiento lateral.
+    drag.ghost.style.transform =
+      `translate3d(${event.clientX}px,${event.clientY}px,0) translate(-50%,-50%) scale(1.035)`;
+  }
+
+  function updateDropTarget(event) {
+    clearDropMarkers();
+    drag.targetId = null;
+    drag.targetSlot = null;
+    drag.targetPage = state.currentPage;
+
+    const px = event.clientX;
+    const py = event.clientY;
+    const slots = [...pagesHost.querySelectorAll(".launcher-slot")];
+    if (!slots.length) return;
+
+    // Seleccionar la casilla geométricamente más cercana. El radio amplio
+    // permite soltar en esquinas, huecos y casillas vacías sin precisión milimétrica.
+    let nearest = null;
+    let nearestDistance = Infinity;
+    slots.forEach(cell => {
+      const rect = cell.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = (px - cx) / Math.max(rect.width / 2, 1);
+      const dy = (py - cy) / Math.max(rect.height / 2, 1);
+      const distance = dx * dx + dy * dy;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = { cell, rect, distance };
+      }
+    });
+
+    if (!nearest || nearest.distance > 5.5) return;
+    const cell = nearest.cell;
+    drag.targetPage = Number(cell.dataset.pageIndex);
+    drag.targetSlot = Number(cell.dataset.slotIndex);
+    drag.targetId = state.pages[drag.targetPage][drag.targetSlot] || null;
+    cell.classList.add("is-drop-target");
+  }
+
+  function handleEdgeSwitch(event) {
+    const bounds = viewport.getBoundingClientRect();
+    const margin = 26;
+    const direction = event.clientX > bounds.right - margin ? 1
+      : event.clientX < bounds.left + margin ? -1 : 0;
+
+    if (!direction || state.currentPage + direction < 0 || state.currentPage + direction >= PAGE_COUNT) {
+      if (edgeTimer) clearTimeout(edgeTimer);
+      edgeTimer = null;
+      edgeDirection = 0;
+      return;
+    }
+    if (edgeDirection === direction && edgeTimer) return;
+    if (edgeTimer) clearTimeout(edgeTimer);
+    edgeDirection = direction;
+    edgeTimer = setTimeout(() => {
+      goToPage(state.currentPage + direction);
+      edgeTimer = null;
+      edgeDirection = 0;
+    }, EDGE_SWITCH_DELAY);
+  }
+
+  home.addEventListener("pointerdown", event => {
+    const icon = event.target.closest(".app-icon[data-launcher-id]");
+    if (!icon || event.button !== 0) return;
+    clearPress();
+    press = { id: icon.dataset.launcherId, node: icon, pointerId: event.pointerId,
+      x: event.clientX, y: event.clientY };
+
+    pressTimer = setTimeout(() => {
+      if (!press) return;
+      const rect = press.node.getBoundingClientRect();
+      const ghost = press.node.cloneNode(true);
+      ghost.classList.add("launcher-drag-ghost");
+      ghost.removeAttribute("id");
+      ghost.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.height = `${rect.height}px`;
+      ghost.style.left = "0";
+      ghost.style.top = "0";
+      ghost.style.transform = `translate3d(${press.x}px,${press.y}px,0) translate(-50%,-50%) scale(1.035)`;
+      document.body.append(ghost);
+
+      swipe = null;
+      drag = { id: press.id, node: press.node, pointerId: press.pointerId, ghost,
+        targetId: null, targetPage: state.currentPage, targetSlot: null };
+      drag.node.classList.add("is-drag-source");
+      home.classList.add("is-reordering");
+      try { drag.node.setPointerCapture(drag.pointerId); } catch (_) { try { home.setPointerCapture(drag.pointerId); } catch (_) {} }
+      if (navigator.vibrate) navigator.vibrate(14);
+      updateGhost({ clientX: press.x, clientY: press.y });
+      clearPress();
+    }, LONG_PRESS_MS);
+  });
+
+  window.addEventListener("pointermove", event => {
+    if (press && !drag && press.pointerId === event.pointerId) {
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) clearPress();
+      return;
+    }
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    updateGhost(event);
+    handleEdgeSwitch(event);
+    updateDropTarget(event);
+  }, { passive: false, capture: true });
+
+  function finishDrag(event) {
+    if (press && (!event || press.pointerId === event.pointerId)) clearPress();
+    if (!drag || (event && drag.pointerId !== event.pointerId)) return;
+
+    if (edgeTimer) clearTimeout(edgeTimer);
+    edgeTimer = null;
+    const current = drag;
+    if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+      updateDropTarget(event);
+    }
+    current.node?.classList.remove("is-drag-source");
+    current.ghost?.remove();
+    clearDropMarkers();
+    home.classList.remove("is-reordering");
+
+    let moved = false;
+    if (Number.isInteger(current.targetSlot)) {
+      moved = commitMove(current.id, current.targetPage, current.targetSlot);
+    }
+
+    drag = null;
+    suppressClickUntil = Date.now() + 450;
+    render({ animate: true });
+    if (!moved) updatePagePosition();
+  }
+
+  window.addEventListener("pointerup", finishDrag, true);
+  window.addEventListener("pointercancel", finishDrag, true);
+  home.addEventListener("click", event => {
+    if (Date.now() < suppressClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  home.addEventListener("contextmenu", event => {
+    if (event.target.closest(".app-icon[data-launcher-id]")) event.preventDefault();
+  });
+
+  let swipe = null;
+  // El gesto comienza en cualquier punto del escritorio, no solo en un hueco.
+  // Así también funciona sobre iconos/widgets y aunque el puntero salga del viewport.
+  home.addEventListener("pointerdown", event => {
+    if (drag || (event.pointerType === "mouse" && event.button !== 0)) return;
+    swipe = {
+      x: event.clientX,
+      y: event.clientY,
+      pointerId: event.pointerId,
+      horizontal: false
+    };
+  }, { passive: true });
+
+  // Seguimiento global: evita perder el gesto al salir del área visible del teléfono.
+  window.addEventListener("pointermove", event => {
+    if (!swipe || swipe.pointerId !== event.pointerId || drag) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.12) {
+      swipe.horizontal = true;
+      if (event.cancelable) event.preventDefault();
+    }
+  }, { passive: false, capture: true });
+
+  window.addEventListener("pointerup", event => {
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    const wasHorizontal = swipe.horizontal;
+    swipe = null;
+    if (wasHorizontal && Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.12) {
+      suppressClickUntil = Date.now() + 400;
+      goToPage(state.currentPage + (dx < 0 ? 1 : -1));
+    }
+  }, { capture: true });
+
+  window.addEventListener("pointercancel", event => {
+    if (swipe?.pointerId === event.pointerId) swipe = null;
+  }, { capture: true });
+
+  document.addEventListener("keydown", event => {
+    if (currentApp !== "home" || isTyping(event.target)) return;
+    if (event.key === "ArrowRight") goToPage(state.currentPage + 1);
+    else if (event.key === "ArrowLeft") goToPage(state.currentPage - 1);
+  });
+
+  render({ animate: false });
+})();
 
 
 /* 6. GESTOS UNIFICADOS: MÓVIL Y PC */

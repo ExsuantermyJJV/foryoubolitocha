@@ -2590,22 +2590,6 @@ body[data-theme="light"] .settings-group {
 
 }
 
-body[data-theme="light"] .home-dock {
-
-  border-color: rgba(108,62,103,.12);
-
-  background: rgba(255,255,255,.55);
-
-}
-
-body[data-theme="light"] .home-dock span {
-
-  background: rgba(255,255,255,.8);
-
-  color: #a34c82;
-
-}
-
 body[data-theme="light"] .app-icon > span:last-child {
 
   color: #47354c;
@@ -4676,4 +4660,572 @@ body::after {
 
 @media (prefers-reduced-motion: reduce) {
   body::after { display: none; animation: none; }
+}
+
+
+/* =========================================
+   LAUNCHER: DOS PANTALLAS Y DESLIZAMIENTO NATURAL
+========================================= */
+.launcher-viewport {
+  position:relative;
+  flex:0 0 auto;
+  min-height:0;
+  overflow-x:clip;
+  overflow-y:visible;
+  touch-action:pan-y;
+  position:relative;
+}
+/* Sin flechas laterales: la paginación se comunica con los puntos inferiores. */
+.launcher-pages {
+  display:flex;
+  width:100%;
+  height:auto;
+  min-height:0;
+  align-items:stretch;
+  transition:transform .34s cubic-bezier(.22,.72,.2,1);
+  will-change:transform;
+}
+.launcher-page {
+  display:flex;
+  flex:0 0 100%;
+  min-width:100%;
+  min-height:205px;
+  flex-direction:column;
+  padding:0 1px 8px;
+}
+.launcher-page .home-widget {
+  flex:0 0 auto;
+  margin:4px 0 14px;
+}
+.launcher-page .app-grid {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  align-content:start;
+  gap:19px 12px;
+  margin-top:12px;
+  min-height:140px;
+}
+.launcher-page .app-icon {
+  position:relative;
+  min-height:88px;
+  user-select:none;
+  -webkit-user-select:none;
+  -webkit-touch-callout:none;
+  touch-action:pan-y;
+  -webkit-user-drag:none;
+  transition:transform .34s cubic-bezier(.2,.75,.25,1),opacity .24s ease,filter .24s ease;
+  will-change:transform;
+}
+.launcher-page .app-icon.is-drag-source {
+  opacity:.22;
+  filter:saturate(.65);
+  transform:scale(.94);
+}
+.launcher-drag-ghost {
+  position:fixed!important;
+  z-index:99999!important;
+  pointer-events:none!important;
+  display:flex!important;
+  align-items:center;
+  justify-content:center;
+  opacity:1!important;
+  transform-origin:top left;
+  transition:none!important;
+  filter:drop-shadow(0 18px 24px rgba(0,0,0,.38))!important;
+  scale:1.08;
+}
+.launcher-drag-ghost .app-icon-image {
+  box-shadow:0 12px 28px rgba(0,0,0,.32),0 0 0 2px rgba(255,255,255,.24),0 0 24px rgba(255,131,189,.25)!important;
+}
+.launcher-drag-ghost > span:last-child {
+  text-shadow:0 2px 8px rgba(0,0,0,.75);
+}
+.launcher-page .app-icon.is-drop-before::before,
+.launcher-page .app-icon.is-drop-after::after {
+  content:"";
+  position:absolute;
+  z-index:9;
+  top:4px;
+  bottom:4px;
+  width:3px;
+  border-radius:5px;
+  background:var(--pink-bright);
+  box-shadow:0 0 13px rgba(255,131,189,.9);
+  pointer-events:none;
+  animation:launcher-slot-pulse .9s ease-in-out infinite alternate;
+}
+.launcher-page .app-icon.is-drop-before::before { left:-8px; }
+.launcher-page .app-icon.is-drop-after::after { right:-8px; }
+.launcher-page .app-grid.is-drop-target:empty::after {
+  content:"Suelta aquí";
+  display:grid;
+  min-height:95px;
+  place-items:center;
+  border:1px dashed rgba(255,131,189,.42);
+  border-radius:18px;
+  color:var(--pink);
+  font-size:.7rem;
+  background:rgba(255,131,189,.055);
+}
+.launcher-page .app-icon.is-drop-target:not(.is-drop-before):not(.is-drop-after) .app-icon-image {
+  outline:2px solid rgba(255,131,189,.8);
+  outline-offset:5px;
+}
+.home-screen.is-reordering .launcher-page .app-icon:not(.is-drag-source) {
+  filter:saturate(1.04);
+}
+@keyframes launcher-slot-pulse {
+  from { opacity:.55; transform:scaleY(.82); }
+  to { opacity:1; transform:scaleY(1); }
+}
+.launcher-page-dots {
+  display:flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-height:17px;
+  margin:7px 0 4px;
+  pointer-events:none;
+  opacity:.92;
+}
+.launcher-dot {
+  display:block;
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:rgba(255,255,255,.3);
+  transition:width .22s ease,background .22s ease;
+}
+.launcher-dot.is-active {
+  width:17px;
+  border-radius:9px;
+  background:var(--pink-bright);
+}
+@media (max-height:650px) {
+  .home-screen { padding-top:17px; padding-bottom:29px; }
+  .home-welcome { margin:8px 0 13px; }
+  .launcher-page { min-height:170px; }
+  .launcher-page .app-grid { gap:13px 8px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .launcher-pages { transition:none; }
+  .launcher-page .app-icon { transition:none; }
+  .launcher-page .app-icon.is-drop-before::before,
+  .launcher-page .app-icon.is-drop-after::after { animation:none; }
+}
+
+
+/* ==========================================================
+   AJUSTE DE ESTABILIDAD DEL LAUNCHER
+   El scroll pertenece al área de escritorios; los indicadores
+   permanecen anclados abajo y no saltan al mover aplicaciones.
+   ========================================================== */
+#phone-home.home-screen {
+  min-height: 0;
+  overflow: hidden;
+}
+
+#phone-home .launcher-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+#phone-home .launcher-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+#phone-home .launcher-pages {
+  min-height: 100%;
+  height: max-content;
+  align-items: stretch;
+}
+
+#phone-home .launcher-page {
+  height: auto;
+  min-height: 100%;
+  flex: 0 0 100%;
+}
+
+#phone-home .launcher-page .app-grid {
+  align-content: start;
+  grid-auto-rows: minmax(88px, auto);
+  padding-bottom: 12px;
+}
+
+#phone-home .launcher-page-dots {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 18px;
+  min-height: 18px;
+  margin: 8px 0 2px;
+  padding: 0;
+  align-self: stretch;
+  justify-self: center;
+}
+
+#phone-home .launcher-drag-ghost {
+  transform-origin: center center !important;
+  scale: none !important;
+  margin: 0 !important;
+}
+
+#phone-home .launcher-page .app-icon.is-drag-source {
+  visibility: visible;
+  opacity: .18;
+  transform: scale(.96);
+}
+
+#phone-home.is-reordering .launcher-viewport {
+  overflow-y: auto;
+}
+
+@media (max-height: 720px) {
+  #phone-home .launcher-page-dots {
+    margin-top: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #phone-home .launcher-page-dots,
+  #phone-home .launcher-page .app-icon {
+    transition: none !important;
+  }
+}
+
+
+/* Arrastre: el punto bajo el dedo coincide con el centro visual del icono. */
+.launcher-drag-ghost {
+  transform-origin: center center !important;
+  scale: 1 !important;
+  margin: 0 !important;
+  left: 0 !important;
+  top: 0 !important;
+  pointer-events: none !important;
+}
+.launcher-drag-ghost .app-icon-image {
+  transform: none !important;
+}
+
+
+/* ==========================================================
+   HOME: DESPLAZAMIENTO VERTICAL DE TODO EL CONTENIDO
+   El saludo, el dato, el widget y los iconos se desplazan juntos.
+   Los puntos de página permanecen abajo.
+   ========================================================== */
+#phone-home.home-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#phone-home .home-scroll-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  padding-bottom: 12px;
+}
+
+#phone-home .home-scroll-area::-webkit-scrollbar {
+  display: none;
+}
+
+#phone-home .home-welcome {
+  flex: 0 0 auto;
+}
+
+#phone-home .launcher-viewport {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: auto;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+#phone-home .launcher-pages {
+  height: auto;
+  min-height: 0;
+  align-items: flex-start;
+}
+
+#phone-home .launcher-page {
+  min-height: 0;
+  height: auto;
+  align-self: flex-start;
+}
+
+#phone-home .launcher-page .app-grid {
+  min-height: 0;
+  grid-auto-rows: minmax(88px, auto);
+  padding-bottom: 20px;
+}
+
+#phone-home .launcher-page-dots {
+  flex: 0 0 18px;
+  margin-top: 5px;
+  margin-bottom: 2px;
+}
+
+/* Al arrastrar, se resaltan las zonas de inserción con un área generosa. */
+#phone-home .launcher-page .app-icon.is-drop-before::before,
+#phone-home .launcher-page .app-icon.is-drop-after::after {
+  width: 4px;
+  top: -3px;
+  bottom: -3px;
+  box-shadow: 0 0 16px rgba(255,131,189,.95);
+}
+
+#phone-home .launcher-page .app-grid.is-drop-target {
+  outline: 1px dashed rgba(255,131,189,.3);
+  outline-offset: 7px;
+  border-radius: 16px;
+}
+
+#phone-home .launcher-page .app-icon.is-drop-target .app-icon-image {
+  outline: 2px solid rgba(255,131,189,.9);
+  outline-offset: 5px;
+  transform: scale(1.04);
+}
+
+#phone-home.is-reordering .home-scroll-area {
+  scroll-behavior: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #phone-home .launcher-page .app-icon.is-drop-target .app-icon-image {
+    transform: none;
+  }
+}
+
+
+/* ==========================================================
+   LAUNCHER V7: SCROLL ÚNICO + CUADRÍCULA FIJA 3x3
+   ========================================================== */
+#phone-home.home-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-width: none;
+}
+#phone-home.home-screen::-webkit-scrollbar { display:none; }
+#phone-home .home-welcome { flex: 0 0 auto; }
+#phone-home .launcher-viewport {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: auto;
+  overflow: visible;
+  touch-action: pan-y;
+}
+#phone-home .launcher-pages {
+  height: auto;
+  min-height: 0;
+  align-items: flex-start;
+}
+#phone-home .launcher-page {
+  min-height: 0;
+  height: auto;
+  align-self: flex-start;
+}
+#phone-home .launcher-page .home-widget { flex: 0 0 auto; }
+#phone-home .launcher-page .app-grid {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  grid-template-rows: repeat(3,minmax(88px,auto));
+  grid-auto-rows: minmax(88px,auto);
+  align-content: start;
+  gap: 18px 12px;
+  min-height: 0;
+  padding-bottom: 12px;
+}
+#phone-home .launcher-slot {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 88px;
+  place-items: start center;
+  border-radius: 16px;
+  transition: background .18s ease, outline-color .18s ease, transform .18s ease;
+}
+#phone-home .launcher-slot > .app-icon { width: 100%; }
+#phone-home .launcher-slot.is-empty-slot {
+  border: 1px dashed transparent;
+}
+#phone-home.is-reordering .launcher-slot.is-empty-slot {
+  border-color: rgba(255,131,189,.2);
+  background: rgba(255,131,189,.035);
+}
+#phone-home .launcher-slot.is-drop-target {
+  outline: 2px solid rgba(255,131,189,.9);
+  outline-offset: 2px;
+  background: rgba(255,131,189,.13);
+  transform: scale(.97);
+}
+#phone-home .launcher-slot.is-drop-target.is-empty-slot::after {
+  content: "Soltar aquí";
+  color: #f5a9ca;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+#phone-home .launcher-page .app-icon.is-drag-source {
+  opacity: .28;
+  filter: saturate(.8);
+}
+#phone-home .launcher-page .app-icon.is-drag-source .app-icon-image {
+  outline: 2px solid rgba(255,131,189,.95);
+  outline-offset: 6px;
+  box-shadow: 0 0 0 5px rgba(255,131,189,.14), 0 0 20px rgba(255,131,189,.35);
+  transform: scale(1.045);
+}
+#phone-home .launcher-page-dots {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  flex: 0 0 auto;
+  margin-top: 8px;
+  padding: 7px 0 max(5px, env(safe-area-inset-bottom));
+  background: linear-gradient(180deg,transparent,rgba(17,12,22,.72));
+}
+#phone-home .launcher-drag-ghost {
+  position: fixed !important;
+  z-index: 99999 !important;
+  pointer-events: none !important;
+  transform-origin: center center !important;
+}
+
+
+/* FIX VERTICAL DRAG FROM APP ICONS
+   Keep native scrolling on the rest of the home screen, but reserve icon
+   gestures for the launcher after a long press has started. */
+#phone-home .launcher-slot > .app-icon,
+#phone-home .launcher-page .app-icon {
+  touch-action: none !important;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#phone-home.is-reordering,
+#phone-home.is-reordering .launcher-viewport,
+#phone-home.is-reordering .launcher-pages,
+#phone-home.is-reordering .launcher-page,
+#phone-home.is-reordering .app-grid {
+  touch-action: none !important;
+}
+
+
+/* LIMPIEZA VISUAL DE LA PAGINACIÓN:
+   se conservan únicamente los dos indicadores, sin banda ni contenedor oscuro. */
+#phone-home .launcher-page-dots {
+  position: relative !important;
+  inset: auto !important;
+  display: flex !important;
+  width: max-content !important;
+  min-width: 0 !important;
+  min-height: 17px !important;
+  height: 17px !important;
+  margin: 8px auto 4px !important;
+  padding: 0 !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 7px !important;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: 0 !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+#phone-home .launcher-page-dots::before,
+#phone-home .launcher-page-dots::after {
+  content: none !important;
+  display: none !important;
+}
+#phone-home .launcher-dot {
+  flex: 0 0 auto;
+  box-shadow: none !important;
+  outline: 0 !important;
+}
+
+
+/* AISLAMIENTO REAL DE LOS DOS ESCRITORIOS */
+#phone-home .launcher-viewport {
+  position: relative !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  overflow-x: clip !important;
+  contain: paint;
+  clip-path: inset(0);
+}
+#phone-home .launcher-pages {
+  display: flex !important;
+  width: 100% !important;
+  min-width: 100% !important;
+  flex-wrap: nowrap !important;
+  overflow: visible !important;
+}
+#phone-home .launcher-page {
+  box-sizing: border-box !important;
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  min-width: 100% !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+}
+#phone-home.is-secondary-page .home-welcome {
+  display: none !important;
+}
+#phone-home.is-secondary-page .launcher-page[data-launcher-page="1"] .app-grid {
+  margin-top: 18px;
+}
+
+
+/* Ajuste fino: marco de selección más compacto para evitar recortes laterales. */
+#phone-home .launcher-page .app-icon.is-drag-source .app-icon-image {
+  outline-width: 1.5px !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 2px rgba(255,131,189,.10),
+              0 0 10px rgba(255,131,189,.22) !important;
+}
+
+#phone-home .launcher-slot.is-drop-target {
+  outline-width: 1.5px !important;
+  outline-offset: 1px !important;
+}
+
+#phone-home .launcher-slot.is-drop-target .app-icon-image {
+  outline-width: 1.5px !important;
+  outline-offset: 2px !important;
+}
+
+
+/* ==========================================================
+   FIX PAGINA 2: CONSERVAR LA MISMA ALTURA QUE LA PRINCIPAL
+   El saludo se oculta visualmente, pero reserva su espacio.
+   Así los iconos y los puntos de paginación no suben al
+   cambiar al segundo escritorio.
+   ========================================================== */
+#phone-home.is-secondary-page .home-welcome {
+  display: block !important;
+  visibility: hidden !important;
 }

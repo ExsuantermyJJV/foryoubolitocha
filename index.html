@@ -198,29 +198,32 @@
           <section class="home-screen app-screen" id="phone-home" data-app-screen="home">
 
             <div class="home-welcome">
-              <p class="home-date" id="home-date">UN PEQUEÑO ESPACIO</p>
-              <h2>Hola, panzona </h2>
-              <p id="home-daily-fact" class="home-daily-fact" aria-live="polite">Cargando dato curioso...</p>
-            </div>
-
-            <div class="home-widget">
-
-              <div class="widget-icon">
-                <i class="fa-regular fa-heart"></i>
+                <p class="home-date" id="home-date">UN PEQUEÑO ESPACIO</p>
+                <h2>Hola, panzona </h2>
+                <p id="home-daily-fact" class="home-daily-fact" aria-live="polite">Cargando dato curioso...</p>
               </div>
 
-              <div>
-                <span>UN LUGAR CON COSITAS</span>
-                <strong>Felizz Navidadd 🎅</strong>
+            <div class="launcher-viewport" id="launcher-viewport" aria-label="Pantalla principal y pantalla a la derecha">
+              <div class="launcher-pages" id="launcher-pages">
+                <section class="launcher-page" data-launcher-page="0" aria-label="Página 1">
+                  <div class="home-widget">
+                    <div class="widget-icon"><i class="fa-regular fa-heart"></i></div>
+                    <div>
+                      <span>UN LUGAR CON COSITAS</span>
+                      <strong>Felizz Navidadd 🎅</strong>
+                    </div>
+                  </div>
+                  <div class="app-grid" data-app-grid="0"></div>
+                </section>
               </div>
-
             </div>
 
-            <!-- APLICACIONES -->
+            <div class="launcher-page-dots" id="launcher-page-dots" aria-label="Página actual"></div>
 
-            <div class="app-grid">
+          </section>
 
-              <button class="app-icon" type="button" data-open-app="messages">
+          <template id="launcher-app-templates">
+<button class="app-icon" type="button" data-open-app="messages">
                 <span class="app-icon-image app-icon--messages">
                   <i class="fa-solid fa-message"></i>
                   <span class="app-notification-badge" id="chat-unread-badge" hidden>0</span>
@@ -255,10 +258,7 @@
                 </span>
                 <span>Ajustes</span>
               </button>
-
-            </div>
-
-          </section>
+</template>
 
           <!-- APP: MENSAJES -->
 
