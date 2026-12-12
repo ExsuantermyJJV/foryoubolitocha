@@ -245,6 +245,21 @@ const room = document.getElementById("chat-room");
 const logoutButton = document.getElementById("chat-logout");
 
 const statusLabel = document.getElementById("chat-status");
+const peerAvatar = document.getElementById("chat-peer-avatar");
+const peerName = document.getElementById("chat-peer-name");
+const profileForm = document.getElementById("rolitas-profile-form");
+const profileNameInput = document.getElementById("rolitas-profile-name");
+const profilePhotoInput = document.getElementById("rolitas-profile-photo");
+const profileSettingsAvatar = document.getElementById("profile-settings-avatar");
+const profileSaveButton = document.getElementById("rolitas-profile-save");
+const profileFeedback = document.getElementById("rolitas-profile-feedback");
+const profileOnboarding = document.getElementById("rolitas-profile-onboarding");
+const onboardingForm = document.getElementById("rolitas-onboarding-form");
+const onboardingNameInput = document.getElementById("rolitas-onboarding-name");
+const onboardingPhotoInput = document.getElementById("rolitas-onboarding-photo");
+const onboardingAvatar = document.getElementById("rolitas-onboarding-avatar");
+const onboardingSaveButton = document.getElementById("rolitas-onboarding-save");
+const onboardingFeedback = document.getElementById("rolitas-onboarding-feedback");
 
 const messagesBox = document.getElementById("chat-messages");
 
@@ -1459,6 +1474,541 @@ let stopConnectionListener = null;
 let presenceRefreshInterval = null;
 
 let peerPresence = null;
+let stopOwnProfileListener = null;
+let stopPeerProfileListener = null;
+let ownProfile = null;
+let peerProfile = null;
+let selectedProfilePhoto = null;
+let removeProfilePhoto = false;
+const DEFAULT_PROFILE_PHOTO = "img/foto.jpg";
+
+function installChatProfileStyles() {
+  if (document.getElementById("rolitas-chat-profile-styles")) return;
+  const style = document.createElement("style");
+  style.id = "rolitas-chat-profile-styles";
+  style.textContent = `
+    .rolitas-chat-topbar{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:10px!important;padding:12px 14px!important;min-height:66px;box-sizing:border-box;border-bottom:1px solid rgba(160,115,145,.16)}
+    .rolitas-chat-person{display:flex;align-items:center;gap:11px;min-width:0;flex:1}
+    .rolitas-chat-avatar{width:42px;height:42px;flex:0 0 42px;border-radius:50%;object-fit:cover;background:#f0e1eb;border:1px solid rgba(173,86,137,.22)}
+    .rolitas-chat-person-meta{display:flex;flex-direction:column;align-items:flex-start;gap:0!important;min-width:0}
+    .rolitas-chat-person-meta strong{display:block;margin:0!important;padding:0!important;font-size:13.5px;font-weight:750;line-height:1.15;color:#493747;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .rolitas-chat-person-meta #chat-status{display:inline-flex!important;align-items:center;margin:3px 0 0!important;padding:0!important;min-height:0!important;font-size:11px;line-height:1.15}
+    #chat-messages .chat-bubble{font-size:11.5px}
+    #chat-messages .chat-bubble:not(:has(.chat-attachment,.chat-game-invite,.chat-jam-invite)){padding-top:calc(var(--chat-bubble-padding-y, 10px) - 2px);padding-bottom:calc(var(--chat-bubble-padding-y, 10px) - 2px)}
+    .rolitas-chat-topbar .chat-logout{width:34px;height:34px;min-width:34px;border:0;border-radius:50%;background:#f8edf3;color:#a65383;display:grid;place-items:center}
+    .rolitas-chat-topbar .chat-logout[hidden]{display:none!important}
+    .rolitas-profile-onboarding{padding:24px 18px 28px;text-align:center;min-height:260px;box-sizing:border-box}
+    .rolitas-profile-onboarding[hidden]{display:none!important}
+    .rolitas-onboarding-avatar{position:relative;width:82px;height:82px;margin:8px auto 15px}
+    .rolitas-onboarding-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%;border:3px solid #f0d9e7;box-shadow:0 5px 18px rgba(130,70,105,.14)}
+    .rolitas-onboarding-avatar span{position:absolute;right:0;bottom:0;width:27px;height:27px;display:grid;place-items:center;border:2px solid #fff;border-radius:50%;background:#a94f85;color:#fff;font-size:11px}
+    .rolitas-profile-onboarding h3{margin:0 0 7px;color:#493747;font-size:17px}
+    .rolitas-profile-onboarding>p{max-width:270px;margin:0 auto 18px;color:#90788a;font-size:12px;line-height:1.5}
+    .rolitas-profile-onboarding .rolitas-profile-form{text-align:left}
+    #rolitas-onboarding-save{min-height:44px;margin-top:7px;border:0;border-radius:12px;background:linear-gradient(135deg,#c9679f,#95528f);color:#fff;font-size:12px;font-weight:800;cursor:pointer}
+    #rolitas-onboarding-save:disabled{opacity:.6;cursor:wait}
+    #rolitas-onboarding-feedback{min-height:15px;margin:0;text-align:center;font-size:11px;color:#8d5478}
+    .rolitas-profile-settings{margin:4px 0 18px;padding:13px 14px;border:1px solid rgba(191,126,164,.22);border-radius:17px;background:var(--profile-card-bg,linear-gradient(145deg,#fffafd,#f6edf4));box-shadow:0 5px 16px rgba(70,38,61,.045);color:var(--profile-text,#513b4c)}
+    .rolitas-profile-settings-heading{display:flex;align-items:center;gap:12px;margin:0!important}
+    .rolitas-profile-preview{position:relative;width:52px;height:52px;flex:0 0 52px}
+    .rolitas-profile-preview img{width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--profile-avatar-border,#fff);box-shadow:0 2px 10px #9b668333}
+    .rolitas-profile-edit-icon{position:absolute;right:-2px;bottom:-2px;width:21px;height:21px;border-radius:50%;display:grid;place-items:center;background:#a94f85;color:#fff;font-size:10px;border:2px solid var(--profile-avatar-border,#fff)}
+    .rolitas-profile-settings h3{margin:0 0 4px;font-size:14px;color:var(--profile-heading,#513b4c)}
+    .rolitas-profile-settings p{margin:0;font-size:11px;color:var(--profile-muted,#90788a)}
+    .rolitas-profile-edit-row{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+    .rolitas-profile-edit-copy{min-width:0;flex:1}
+    .rolitas-profile-edit-button{flex:0 0 auto;min-height:35px;padding:0 14px;border:1px solid rgba(174,82,137,.35);border-radius:11px;background:rgba(181,87,145,.10);color:var(--profile-action,#a34e80);font-size:11px;font-weight:800;cursor:pointer}
+    .rolitas-profile-edit-button:active{transform:scale(.97)}
+    .rolitas-profile-form{display:flex;flex-direction:column;gap:8px;width:100%;max-width:100%;box-sizing:border-box}
+    .rolitas-profile-form>label:not(.rolitas-profile-photo-label){font-size:11px;font-weight:700;color:var(--profile-muted,#76576d);margin-top:5px}
+    .rolitas-profile-form input[type=text]{width:100%;box-sizing:border-box;min-height:43px;padding:10px 12px;border:1px solid var(--profile-input-border,#ead4e1);border-radius:11px;background:var(--profile-input-bg,#fff);color:var(--profile-text,#493747);font:inherit;font-size:13px;outline:none}
+    .rolitas-profile-form input[type=text]:focus{border-color:#c77ca5;box-shadow:0 0 0 3px #c77ca51c}
+    .rolitas-profile-photo-label{display:flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 12px;border:1px solid var(--profile-input-border,#e5c4d7);border-radius:11px;background:var(--profile-input-bg,#fff);color:var(--profile-action,#99527b);font-size:12px;font-weight:700;cursor:pointer}
+    .rolitas-profile-hint{font-size:10px;color:var(--profile-muted,#9a8494)}
+    .rolitas-profile-remove-photo{min-height:36px;padding:7px 11px;border:1px solid var(--profile-input-border,#ead4e1);border-radius:10px;background:transparent;color:var(--profile-action,#99527b);font-size:11px;font-weight:700;cursor:pointer}
+    .rolitas-profile-remove-photo:active{transform:scale(.98)}
+    #rolitas-profile-save{min-height:43px;margin-top:5px;border:0;border-radius:12px;background:linear-gradient(135deg,#c9679f,#95528f);color:#fff;font-size:12px;font-weight:800;cursor:pointer}
+    #rolitas-profile-save:disabled{opacity:.6;cursor:wait}
+    #rolitas-profile-feedback{min-height:14px;font-size:11px;color:var(--profile-muted,#8d5478)}
+    .rolitas-profile-modal{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;background:rgba(18,12,20,.58);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}
+    .rolitas-profile-modal[hidden]{display:none!important}
+    .rolitas-profile-modal-panel{position:relative;width:min(100%,370px);max-height:min(82dvh,620px);overflow:auto;padding:20px;border:1px solid var(--profile-modal-border,#ead8e4);border-radius:21px;background:var(--profile-modal-bg,#fffafd);color:var(--profile-text,#493747);box-shadow:0 22px 70px rgba(0,0,0,.25);box-sizing:border-box}
+    .rolitas-profile-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+    .rolitas-profile-modal-head h3{margin:0;font-size:17px;color:var(--profile-heading,#513b4c)}
+    .rolitas-profile-modal-close{width:32px;height:32px;border:0;border-radius:50%;background:var(--profile-close-bg,#f4e8f0);color:var(--profile-action,#99527b);font-size:22px;line-height:1;cursor:pointer}
+    body[data-theme="dark"] .rolitas-profile-settings{--profile-card-bg:linear-gradient(145deg,rgba(38,27,42,.98),rgba(29,22,34,.98));--profile-text:#eee3ed;--profile-heading:#f7edf5;--profile-muted:#bca8bb;--profile-avatar-border:#4a394b;--profile-action:#e29ac5;--profile-input-bg:#211925;--profile-input-border:#59445a}
+    body[data-theme="dark"] .rolitas-profile-modal-panel{--profile-modal-bg:#211925;--profile-modal-border:#59445a;--profile-text:#eee3ed;--profile-heading:#f7edf5;--profile-muted:#bca8bb;--profile-action:#e29ac5;--profile-input-bg:#170f1c;--profile-input-border:#59445a;--profile-close-bg:#3b2a3d}
+    body[data-theme="dark"] .rolitas-profile-photo-label{background:#241a29}
+    body[data-theme="dark"] .rolitas-profile-edit-button{background:rgba(207,112,169,.14);border-color:rgba(207,112,169,.34)}
+    @media(prefers-reduced-motion:no-preference){.rolitas-chat-avatar{transition:opacity .2s ease}.rolitas-chat-avatar.is-loading{opacity:.55}}
+  `;
+  document.head.appendChild(style);
+  setupProfileSettingsEditor();
+}
+
+let profileEditModal = null;
+let profileEditButton = null;
+let profileEditOriginalParent = null;
+let profileEditOriginalNextSibling = null;
+
+function closeProfileEditModal() {
+  if (!profileEditModal) return;
+  profileEditModal.hidden = true;
+  document.body.classList.remove("rolitas-profile-modal-open");
+}
+
+function openProfileEditModal() {
+  if (!profileEditModal || !profileForm) return;
+  profileEditModal.hidden = false;
+  document.body.classList.add("rolitas-profile-modal-open");
+  setTimeout(() => profileNameInput?.focus(), 50);
+}
+
+function setupProfileSettingsEditor() {
+  if (!profileForm || profileEditModal) return;
+  const card = profileForm.closest(".rolitas-profile-settings");
+  if (!card) return;
+
+  const heading = card.querySelector(".rolitas-profile-settings-heading");
+  if (!heading) return;
+
+  // Compactar el bloque de Ajustes: avatar + descripción + botón Editar.
+  const copy = heading.querySelector("div:last-child") || heading;
+  const description = copy.querySelector("p");
+  if (description) description.textContent = "Actualiza el nombre y la foto que ve la otra persona.";
+
+  profileEditButton = document.createElement("button");
+  profileEditButton.type = "button";
+  profileEditButton.className = "rolitas-profile-edit-button";
+  profileEditButton.textContent = "EDITAR";
+  profileEditButton.addEventListener("click", openProfileEditModal);
+
+  const row = document.createElement("div");
+  row.className = "rolitas-profile-edit-row";
+  while (heading.firstChild) row.appendChild(heading.firstChild);
+  heading.appendChild(row);
+  heading.appendChild(profileEditButton);
+
+  profileEditModal = document.createElement("div");
+  profileEditModal.className = "rolitas-profile-modal";
+  profileEditModal.hidden = true;
+  profileEditModal.setAttribute("role", "presentation");
+
+  const panel = document.createElement("section");
+  panel.className = "rolitas-profile-modal-panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-labelledby", "rolitas-profile-modal-title");
+
+  const modalHead = document.createElement("div");
+  modalHead.className = "rolitas-profile-modal-head";
+  const title = document.createElement("h3");
+  title.id = "rolitas-profile-modal-title";
+  title.textContent = "Editar perfil";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "rolitas-profile-modal-close";
+  close.textContent = "×";
+  close.setAttribute("aria-label", "Cerrar");
+  close.addEventListener("click", closeProfileEditModal);
+  modalHead.append(title, close);
+
+  // Opción explícita para quitar la foto personalizada y volver a img/foto.jpg.
+  if (profilePhotoInput && !document.getElementById("rolitas-profile-remove-photo")) {
+    const removePhotoButton = document.createElement("button");
+    removePhotoButton.type = "button";
+    removePhotoButton.id = "rolitas-profile-remove-photo";
+    removePhotoButton.className = "rolitas-profile-remove-photo";
+    removePhotoButton.textContent = "Quitar foto de perfil";
+    removePhotoButton.addEventListener("click", () => {
+      selectedProfilePhoto = null;
+      removeProfilePhoto = true;
+      profilePhotoInput.value = "";
+      setProfilePhotoPreview(DEFAULT_PROFILE_PHOTO);
+      if (profileFeedback) {
+        profileFeedback.textContent = "Se usará la foto predeterminada.";
+      }
+    });
+    const photoLabel = profileForm.querySelector('label[for="rolitas-profile-photo"]');
+    if (photoLabel) photoLabel.insertAdjacentElement("afterend", removePhotoButton);
+    else profilePhotoInput.insertAdjacentElement("afterend", removePhotoButton);
+  }
+
+  profileEditOriginalParent = profileForm.parentNode;
+  profileEditOriginalNextSibling = profileForm.nextSibling;
+  panel.append(modalHead, profileForm);
+  profileEditModal.appendChild(panel);
+  document.body.appendChild(profileEditModal);
+
+  profileEditModal.addEventListener("click", event => {
+    if (event.target === profileEditModal) closeProfileEditModal();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && profileEditModal && !profileEditModal.hidden) {
+      closeProfileEditModal();
+    }
+  });
+}
+
+function setProfilePhotoPreview(url) {
+  const safeUrl = url || DEFAULT_PROFILE_PHOTO;
+  if (profileSettingsAvatar) profileSettingsAvatar.src = safeUrl;
+}
+
+
+// Apodo privado: se guarda SOLO en este dispositivo y por cuenta local.
+// No escribe en el perfil compartido de la otra persona ni genera lecturas Firebase.
+let peerNickname = "";
+
+function getPeerNicknameStorageKey() {
+  if (!currentUser?.uid) return "";
+  const peerUid = Object.keys(CHAT_ALLOWED_USERS).find(uid => uid !== currentUser.uid);
+  return peerUid ? `rolitas_peer_nickname_${currentUser.uid}_${peerUid}` : "";
+}
+
+function loadPeerNickname() {
+  const key = getPeerNicknameStorageKey();
+  if (!key) return "";
+  try {
+    return (localStorage.getItem(key) || "").trim();
+  } catch (error) {
+    console.warn("No se pudo leer el apodo local:", error);
+    return "";
+  }
+}
+
+function getPeerVisibleName() {
+  return peerNickname || peerProfile?.displayName || "Contacto";
+}
+
+function ensurePeerProfileModal() {
+  if (document.getElementById("rolitas-peer-profile-modal")) return;
+
+  const modal = document.createElement("div");
+  modal.id = "rolitas-peer-profile-modal";
+  modal.className = "rolitas-peer-profile-modal";
+  modal.hidden = true;
+  modal.innerHTML = `
+    <div class="rolitas-peer-profile-backdrop" data-peer-modal-close></div>
+    <section class="rolitas-peer-profile-card" role="dialog" aria-modal="true" aria-labelledby="rolitas-peer-profile-title">
+      <button type="button" class="rolitas-peer-profile-close" aria-label="Cerrar" data-peer-modal-close>×</button>
+      <img class="rolitas-peer-profile-large-photo" id="rolitas-peer-profile-large-photo" alt="Foto de perfil">
+      <h3 id="rolitas-peer-profile-title">Perfil</h3>
+      <p class="rolitas-peer-profile-description">Esta foto pertenece a la otra persona. El apodo solo lo verás tú.</p>
+      <label for="rolitas-peer-nickname-input">Nombre o apodo para mostrarte</label>
+      <input id="rolitas-peer-nickname-input" type="text" maxlength="35" placeholder="Ej. Mi persona favorita" autocomplete="off">
+      <small>Si lo dejas vacío, aparecerá el nombre que esa persona eligió en su perfil.</small>
+      <div class="rolitas-peer-profile-actions">
+        <button type="button" id="rolitas-peer-nickname-clear" class="rolitas-peer-profile-secondary">Usar nombre original</button>
+        <button type="button" id="rolitas-peer-nickname-save" class="rolitas-peer-profile-primary">Guardar</button>
+      </div>
+      <p id="rolitas-peer-nickname-feedback" role="status" aria-live="polite"></p>
+    </section>`;
+  document.body.appendChild(modal);
+
+  const close = () => {
+    modal.hidden = true;
+    document.body.classList.remove("rolitas-peer-modal-open");
+  };
+  modal.querySelectorAll("[data-peer-modal-close]").forEach(button => {
+    button.addEventListener("click", close);
+  });
+  modal.addEventListener("click", event => {
+    if (event.target === modal) close();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !modal.hidden) close();
+  });
+
+  const save = () => {
+    const key = getPeerNicknameStorageKey();
+    if (!key) return;
+    const input = document.getElementById("rolitas-peer-nickname-input");
+    const feedback = document.getElementById("rolitas-peer-nickname-feedback");
+    const value = String(input?.value || "").trim().replace(/\s+/g, " ");
+    try {
+      if (value) {
+        localStorage.setItem(key, value);
+        peerNickname = value;
+      } else {
+        localStorage.removeItem(key);
+        peerNickname = "";
+      }
+      renderChatPeerProfile();
+      if (feedback) feedback.textContent = value
+        ? "Apodo guardado solo para ti."
+        : "Se mostrará el nombre original del perfil.";
+      window.setTimeout(close, 450);
+    } catch (error) {
+      console.error("No se pudo guardar el apodo local:", error);
+      if (feedback) feedback.textContent = "No se pudo guardar en este dispositivo.";
+    }
+  };
+
+  document.getElementById("rolitas-peer-nickname-save")?.addEventListener("click", save);
+  document.getElementById("rolitas-peer-nickname-clear")?.addEventListener("click", () => {
+    const input = document.getElementById("rolitas-peer-nickname-input");
+    if (input) input.value = "";
+    save();
+  });
+
+  const style = document.createElement("style");
+  style.id = "rolitas-peer-profile-modal-styles";
+  style.textContent = `
+    .rolitas-peer-profile-modal{position:fixed;inset:0;z-index:10050;display:grid;place-items:center;padding:20px;box-sizing:border-box}
+    .rolitas-peer-profile-modal[hidden]{display:none!important}
+    .rolitas-peer-profile-backdrop{position:absolute;inset:0;background:rgba(12,8,16,.68);backdrop-filter:blur(5px)}
+    .rolitas-peer-profile-card{position:relative;z-index:1;width:min(100%,330px);box-sizing:border-box;padding:24px 20px 18px;border:1px solid var(--profile-input-border,#ead4e1);border-radius:22px;background:var(--profile-card-bg,#fffafd);color:var(--profile-text,#513b4c);box-shadow:0 18px 55px rgba(0,0,0,.28);text-align:center}
+    .rolitas-peer-profile-close{position:absolute;top:10px;right:12px;width:30px;height:30px;border:0;border-radius:50%;background:rgba(160,110,145,.12);color:var(--profile-text,#513b4c);font-size:23px;line-height:1;cursor:pointer}
+    .rolitas-peer-profile-large-photo{display:block;width:116px;height:116px;margin:0 auto 13px;border-radius:50%;object-fit:cover;border:3px solid var(--profile-avatar-border,#fff);box-shadow:0 5px 20px rgba(80,45,70,.18);background:#eee}
+    .rolitas-peer-profile-card h3{margin:0 0 6px;font-size:17px;color:var(--profile-heading,#513b4c)}
+    .rolitas-peer-profile-description{margin:0 0 18px;font-size:11px;line-height:1.45;color:var(--profile-muted,#90788a)}
+    .rolitas-peer-profile-card label{display:block;margin:0 0 7px;text-align:left;font-size:11px;font-weight:750;color:var(--profile-heading,#513b4c)}
+    .rolitas-peer-profile-card input{display:block;width:100%;height:42px;box-sizing:border-box;padding:0 12px;border:1px solid var(--profile-input-border,#ead4e1);border-radius:11px;background:var(--profile-input-bg,#fff);color:var(--profile-text,#513b4c);font:inherit;font-size:12px;outline:none}
+    .rolitas-peer-profile-card input:focus{border-color:#b45b91;box-shadow:0 0 0 3px rgba(180,91,145,.12)}
+    .rolitas-peer-profile-card small{display:block;margin:7px 0 15px;text-align:left;font-size:10px;line-height:1.4;color:var(--profile-muted,#90788a)}
+    .rolitas-peer-profile-actions{display:flex;gap:8px}
+    .rolitas-peer-profile-actions button{flex:1;min-height:39px;padding:0 9px;border-radius:10px;font-size:10px;font-weight:800;cursor:pointer}
+    .rolitas-peer-profile-secondary{border:1px solid var(--profile-input-border,#ead4e1);background:transparent;color:var(--profile-action,#99527b)}
+    .rolitas-peer-profile-primary{border:0;background:linear-gradient(135deg,#c9679f,#95528f);color:#fff}
+    #rolitas-peer-nickname-feedback{min-height:14px;margin:9px 0 0;font-size:10px;color:var(--profile-action,#99527b)}
+    .rolitas-peer-modal-open{overflow:hidden}
+    [data-theme="dark"] .rolitas-peer-profile-card{--profile-card-bg:#211824;--profile-text:#f0e5ed;--profile-heading:#fff4fb;--profile-muted:#b9a6b6;--profile-input-bg:#17111b;--profile-input-border:#493448;--profile-action:#e18abd;--profile-avatar-border:#493448}
+    [data-theme="light"] .rolitas-peer-profile-card{--profile-card-bg:#fffafd;--profile-text:#513b4c;--profile-heading:#513b4c;--profile-muted:#90788a;--profile-input-bg:#fff;--profile-input-border:#ead4e1;--profile-action:#99527b;--profile-avatar-border:#fff}
+    .rolitas-chat-avatar{cursor:pointer}
+    .rolitas-chat-avatar:focus-visible{outline:3px solid #bd6c9e;outline-offset:3px}
+  `;
+  document.head.appendChild(style);
+}
+
+function openPeerProfileModal() {
+  if (!peerProfile && !peerAvatar?.src) return;
+  ensurePeerProfileModal();
+  const modal = document.getElementById("rolitas-peer-profile-modal");
+  const image = document.getElementById("rolitas-peer-profile-large-photo");
+  const input = document.getElementById("rolitas-peer-nickname-input");
+  const title = document.getElementById("rolitas-peer-profile-title");
+  const feedback = document.getElementById("rolitas-peer-nickname-feedback");
+  if (image) {
+    image.src = peerProfile?.photoURL || DEFAULT_PROFILE_PHOTO;
+    image.alt = `Foto de ${peerProfile?.displayName || "contacto"}`;
+  }
+  if (title) title.textContent = peerProfile?.displayName || "Perfil";
+  if (input) input.value = peerNickname;
+  if (feedback) feedback.textContent = "";
+  modal.hidden = false;
+  document.body.classList.add("rolitas-peer-modal-open");
+  input?.focus();
+}
+
+function renderChatPeerProfile() {
+  installChatProfileStyles();
+  if (peerName) peerName.textContent = getPeerVisibleName();
+  if (peerAvatar) {
+    peerAvatar.src = peerProfile?.photoURL || DEFAULT_PROFILE_PHOTO;
+    peerAvatar.alt = peerProfile?.displayName ? `Foto de ${peerProfile.displayName}` : "Foto de perfil";
+  }
+}
+
+if (peerAvatar && !peerAvatar.dataset.nicknameClickBound) {
+  peerAvatar.dataset.nicknameClickBound = "true";
+  peerAvatar.setAttribute("role", "button");
+  peerAvatar.setAttribute("tabindex", "0");
+  peerAvatar.setAttribute("aria-label", "Ver foto y cambiar el nombre del contacto");
+  peerAvatar.addEventListener("click", openPeerProfileModal);
+  peerAvatar.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openPeerProfileModal();
+    }
+  });
+}
+
+function stopProfileSync() {
+  if (stopOwnProfileListener) stopOwnProfileListener();
+  if (stopPeerProfileListener) stopPeerProfileListener();
+  stopOwnProfileListener = null;
+  stopPeerProfileListener = null;
+  ownProfile = null;
+  peerProfile = null;
+}
+
+function startProfileSync(user) {
+  // Coste de lectura deliberado: un listener de documento para el perfil propio
+  // y otro para el perfil de la otra cuenta. Firestore entrega el estado inicial
+  // y solo vuelve a facturar lecturas cuando esos documentos cambian.
+  // No se llama getDownloadURL() al entrar: photoURL ya está guardada en Firestore.
+  stopProfileSync();
+  if (!user) return;
+  if (room) room.hidden = true;
+  installChatProfileStyles();
+  const otherUid = Object.keys(CHAT_ALLOWED_USERS).find(uid => uid !== user.uid);
+  peerNickname = loadPeerNickname();
+  stopOwnProfileListener = onSnapshot(doc(db, "profiles", user.uid), snapshot => {
+    ownProfile = snapshot.exists() ? snapshot.data() : null;
+    const profileReady = Boolean(ownProfile?.displayName);
+    if (room) room.hidden = !profileReady;
+    if (profileOnboarding) profileOnboarding.hidden = profileReady;
+    if (profileNameInput && !profileNameInput.matches(":focus")) profileNameInput.value = ownProfile?.displayName || "";
+    setProfilePhotoPreview(ownProfile?.photoURL || DEFAULT_PROFILE_PHOTO);
+    if (profileReady) {
+      if (onboardingFeedback) onboardingFeedback.textContent = "";
+      if (profileFeedback) profileFeedback.textContent = "";
+      renderPeerPresence();
+    } else {
+      if (profileOnboarding) profileOnboarding.hidden = false;
+      if (profileFeedback) profileFeedback.textContent = "Puedes cambiar tu nombre o foto desde aquí cuando quieras.";
+      showStatus("Configura tu perfil para comenzar");
+    }
+  }, error => {
+    console.error("No se pudo cargar tu perfil:", error);
+    if (profileFeedback) profileFeedback.textContent = "No se pudo cargar el perfil. Revisa tu conexión.";
+  });
+  if (otherUid) {
+    stopPeerProfileListener = onSnapshot(doc(db, "profiles", otherUid), snapshot => {
+      peerProfile = snapshot.exists() ? snapshot.data() : null;
+      renderChatPeerProfile();
+    }, error => {
+      console.error("No se pudo cargar el perfil de la otra persona:", error);
+      renderChatPeerProfile();
+    });
+  }
+  renderChatPeerProfile();
+}
+
+if (profilePhotoInput) {
+  profilePhotoInput.addEventListener("change", () => {
+    const file = profilePhotoInput.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      if (profileFeedback) profileFeedback.textContent = "Selecciona un archivo de imagen.";
+      profilePhotoInput.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      if (profileFeedback) profileFeedback.textContent = "La imagen supera los 5 MB.";
+      profilePhotoInput.value = "";
+      return;
+    }
+    selectedProfilePhoto = file;
+    removeProfilePhoto = false;
+    const previewUrl = URL.createObjectURL(file);
+    if (profileSettingsAvatar) profileSettingsAvatar.src = previewUrl;
+    if (profileFeedback) profileFeedback.textContent = "Foto seleccionada. Guarda los cambios para publicarla.";
+  });
+}
+
+if (onboardingPhotoInput) {
+  onboardingPhotoInput.addEventListener("change", () => {
+    const file = onboardingPhotoInput.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      if (onboardingFeedback) onboardingFeedback.textContent = "Selecciona una imagen válida.";
+      onboardingPhotoInput.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      if (onboardingFeedback) onboardingFeedback.textContent = "La imagen supera los 5 MB.";
+      onboardingPhotoInput.value = "";
+      return;
+    }
+    if (onboardingAvatar) onboardingAvatar.src = URL.createObjectURL(file);
+    if (onboardingFeedback) onboardingFeedback.textContent = "Foto seleccionada.";
+  });
+}
+
+if (onboardingForm) {
+  onboardingForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!currentUser) return;
+    const displayName = String(onboardingNameInput?.value || "").trim().replace(/\s+/g, " ");
+    const file = onboardingPhotoInput?.files?.[0];
+    if (displayName.length < 2) {
+      if (onboardingFeedback) onboardingFeedback.textContent = "Escribe un nombre de al menos 2 caracteres.";
+      onboardingNameInput?.focus();
+      return;
+    }
+    if (file && (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024)) {
+      if (onboardingFeedback) onboardingFeedback.textContent = "La foto debe ser JPG, PNG o WebP y pesar máximo 5 MB.";
+      return;
+    }
+    if (onboardingSaveButton) {
+      onboardingSaveButton.disabled = true;
+      onboardingSaveButton.textContent = "Guardando...";
+    }
+    if (onboardingFeedback) onboardingFeedback.textContent = "Guardando tu perfil...";
+    try {
+      let photoURL = DEFAULT_PROFILE_PHOTO;
+      if (file) {
+        const extension = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+        const fileRef = storageRef(storage, `profiles/${currentUser.uid}/avatar.${extension}`);
+        await uploadBytes(fileRef, file, { contentType: file.type, cacheControl: "public,max-age=3600" });
+        // getDownloadURL solo después de subir/cambiar una foto; nunca al abrir el chat.\n        // Resolver URL únicamente tras subir la nueva foto seleccionada.\n        photoURL = await getDownloadURL(fileRef);
+      }
+      await setDoc(doc(db, "profiles", currentUser.uid), {
+        uid: currentUser.uid,
+        displayName,
+        photoURL,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+      if (onboardingFeedback) onboardingFeedback.textContent = "¡Listo! Entrando al chat...";
+      if (profileNameInput) profileNameInput.value = displayName;
+      if (profileSettingsAvatar) profileSettingsAvatar.src = photoURL;
+      if (profileOnboarding) profileOnboarding.hidden = true;
+      if (room) room.hidden = false;
+      onboardingPhotoInput.value = "";
+    } catch (error) {
+      console.error("Error creando perfil inicial:", error);
+      if (onboardingFeedback) onboardingFeedback.textContent = error?.message || "No se pudo guardar. Revisa tu conexión y las reglas de Firebase.";
+    } finally {
+      if (onboardingSaveButton) {
+        onboardingSaveButton.disabled = false;
+        onboardingSaveButton.textContent = "Guardar y entrar al chat";
+      }
+    }
+  });
+}
+
+if (profileForm) {
+  profileForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!currentUser) return;
+    const displayName = String(profileNameInput?.value || "").trim().replace(/\s+/g, " ");
+    if (displayName.length < 2) {
+      if (profileFeedback) profileFeedback.textContent = "Escribe un nombre de al menos 2 caracteres.";
+      profileNameInput?.focus();
+      return;
+    }
+    if (profileSaveButton) { profileSaveButton.disabled = true; profileSaveButton.textContent = "Guardando..."; }
+    if (profileFeedback) profileFeedback.textContent = "Guardando tu perfil...";
+    try {
+      let photoURL = (removeProfilePhoto || !ownProfile?.photoURL)
+        ? DEFAULT_PROFILE_PHOTO
+        : ownProfile.photoURL;
+      if (selectedProfilePhoto) {
+        const extension = selectedProfilePhoto.type === "image/png" ? "png" : selectedProfilePhoto.type === "image/webp" ? "webp" : "jpg";
+        const fileRef = storageRef(storage, `profiles/${currentUser.uid}/avatar.${extension}`);
+        await uploadBytes(fileRef, selectedProfilePhoto, { contentType: selectedProfilePhoto.type, cacheControl: "public,max-age=3600" });
+        photoURL = await getDownloadURL(fileRef);
+      }
+
+      await setDoc(doc(db, "profiles", currentUser.uid), {
+        uid: currentUser.uid, displayName, photoURL, updatedAt: serverTimestamp()
+      }, { merge: true });
+      selectedProfilePhoto = null;
+      removeProfilePhoto = false;
+      if (profilePhotoInput) profilePhotoInput.value = "";
+      if (profileFeedback) profileFeedback.textContent = "¡Perfil guardado! La otra persona ya puede verlo.";
+      closeProfileEditModal();
+    } catch (error) {
+      console.error("Error guardando perfil:", error);
+      if (profileFeedback) profileFeedback.textContent = error?.message || "No se pudo guardar. Revisa las reglas de Firebase.";
+    } finally {
+      if (profileSaveButton) { profileSaveButton.disabled = false; profileSaveButton.textContent = "Guardar perfil"; }
+    }
+  });
+}
+
 
 // Estado local de lectura y control del scroll.
 
@@ -1576,11 +2126,12 @@ function showChat() {
 
   if (privateContent) privateContent.hidden = false;
 
-  if (room) room.hidden = false;
+  if (room) room.hidden = !Boolean(ownProfile?.displayName);
+  if (profileOnboarding) profileOnboarding.hidden = Boolean(ownProfile?.displayName);
 
   if (logoutButton) logoutButton.hidden = false;
 
-  showStatus("Conectado · chat");
+  if (ownProfile?.displayName) renderPeerPresence();
 
 }
 
@@ -1612,13 +2163,17 @@ function installPresenceStyles() {
 
       gap: 7px;
 
-      min-height: 18px;
+      min-height: 0;
+
+      margin: 0;
+
+      padding: 0;
 
       color: #9b8798;
 
       font-size: 0.88rem;
 
-      line-height: 1.35;
+      line-height: 1.15;
 
     }
 
@@ -1669,39 +2224,18 @@ function installPresenceStyles() {
 }
 
 function formatLastSeen(timestamp) {
-
-  if (!timestamp || !Number.isFinite(Number(timestamp))) {
-
-    return "Última conexión no disponible";
-
-  }
-
-  const elapsed = Math.max(0, Date.now() - Number(timestamp));
-
-  const minutes = Math.floor(elapsed / 60000);
-
-  if (minutes < 1) return "Última vez hace un momento";
-
-  if (minutes === 1) return "Última vez hace 1 minuto";
-
-  if (minutes < 60) {
-
-    return `Última vez hace ${minutes} minutos`;
-
-  }
-
-  const hours = Math.floor(minutes / 60);
-
-  if (hours === 1) return "Última vez hace 1 hora";
-
-  if (hours < 24) return `Última vez hace ${hours} horas`;
-
-  const days = Math.floor(hours / 24);
-
-  if (days === 1) return "Última vez hace 1 día";
-
-  return `Última vez hace ${days} días`;
-
+  const value = Number(timestamp);
+  if (!Number.isFinite(value) || value <= 0) return "Últ. vez no disponible";
+  const date = new Date(value);
+  const now = new Date();
+  const time = new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit", hour12: true }).format(date);
+  const sameDay = date.toDateString() === now.toDateString();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay) return `últ. vez hoy a las ${time}`;
+  if (date.toDateString() === yesterday.toDateString()) return `últ. vez ayer a las ${time}`;
+  const day = new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "short" }).format(date);
+  return `últ. vez el ${day} a las ${time}`;
 }
 
 function renderPeerPresence() {
@@ -3958,6 +4492,7 @@ async function startAuthSession() {
   onAuthStateChanged(auth, async (user) => {
 
   stopPresenceTracking();
+  stopProfileSync();
 
   currentUser = user;
 
@@ -4043,6 +4578,8 @@ async function startAuthSession() {
   if (user) {
 
     showChat();
+
+    startProfileSync(user);
 
     startMessagesListener(user);
 

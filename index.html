@@ -275,29 +275,43 @@
 
             <section id="firebase-chat" class="firebase-chat" aria-label="Conversación privada">
 
-              <div class="firebase-chat-heading">
-
-                <div>
-                  <strong>Nuestro chat ❤️</strong>
-                  <small id="chat-status">Conversación privada</small>
+              <div class="firebase-chat-heading rolitas-chat-topbar">
+                <div class="rolitas-chat-person">
+                  <img id="chat-peer-avatar" class="rolitas-chat-avatar" src="img/ev.jpg" alt="Foto de perfil" loading="lazy">
+                  <div class="rolitas-chat-person-meta">
+                    <strong id="chat-peer-name">Cargando perfil...</strong>
+                    <small id="chat-status">Conectando...</small>
+                  </div>
                 </div>
-
-                <button id="chat-logout" class="chat-logout" type="button" hidden>
-                  Cerrar sesión
+                <button id="chat-logout" class="chat-logout" type="button" hidden aria-label="Cerrar sesión" title="Cerrar sesión">
+                  <i class="fa-solid fa-right-from-bracket"></i>
                 </button>
-
               </div>
+
+              <!-- CONFIGURACIÓN INICIAL DEL PERFIL: SOLO LA PRIMERA VEZ -->
+              <section id="rolitas-profile-onboarding" class="rolitas-profile-onboarding" hidden>
+                <div class="rolitas-onboarding-avatar">
+                  <img id="rolitas-onboarding-avatar" src="img/ev.jpg" alt="Vista previa de tu foto">
+                  <span><i class="fa-solid fa-camera"></i></span>
+                </div>
+                <h3>Antes de comenzar...</h3>
+                <p>Configura tu nombre y foto para que la otra persona pueda reconocerte.</p>
+                <form id="rolitas-onboarding-form" class="rolitas-profile-form">
+                  <label for="rolitas-onboarding-name">¿Cómo quieres que te vea?</label>
+                  <input id="rolitas-onboarding-name" type="text" maxlength="35" placeholder="Escribe tu nombre" autocomplete="name" required>
+                  <label class="rolitas-profile-photo-label" for="rolitas-onboarding-photo">
+                    <i class="fa-solid fa-camera"></i> Elegir foto de perfil (opcional)
+                  </label>
+                  <input id="rolitas-onboarding-photo" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+                  <small class="rolitas-profile-hint">Puedes omitirla. Usaremos una foto predeterminada. JPG, PNG o WebP · Máximo 5 MB.</small>
+                  <button id="rolitas-onboarding-save" type="submit">Guardar y entrar al chat</button>
+                  <p id="rolitas-onboarding-feedback" role="status" aria-live="polite"></p>
+                </form>
+              </section>
 
               <!-- SALA DEL CHAT -->
 
               <div id="chat-room" class="chat-room" hidden>
-
-                <div class="chat-room-heading">
-                  <span>
-                    <i class="fa-solid fa-lock"></i>
-                    Conversación privada
-                  </span>
-                </div>
 
                 <div id="chat-messages" class="chat-messages" aria-live="polite">
                   <p class="chat-empty">
@@ -611,6 +625,30 @@
                 <h3>En proceso xd</h3>
                 <p>Lugar ramdom</p>
               </div>
+
+              <section class="rolitas-profile-settings" aria-labelledby="rolitas-profile-title">
+                <div class="rolitas-profile-settings-heading">
+                  <div class="rolitas-profile-preview">
+                    <img id="profile-settings-avatar" src="img/ev.jpg" alt="Tu foto de perfil">
+                    <span class="rolitas-profile-edit-icon"><i class="fa-solid fa-camera"></i></span>
+                  </div>
+                  <div>
+                    <h3 id="rolitas-profile-title">Tu perfil del chat</h3>
+                    <p>Esta información la verá la otra persona.</p>
+                  </div>
+                </div>
+                <form id="rolitas-profile-form" class="rolitas-profile-form">
+                  <label for="rolitas-profile-name">Nombre para mostrar</label>
+                  <input id="rolitas-profile-name" name="displayName" type="text" maxlength="35" placeholder="¿Cómo quieres aparecer?" autocomplete="name" required>
+                  <label class="rolitas-profile-photo-label" for="rolitas-profile-photo">
+                    <i class="fa-solid fa-camera"></i> Elegir foto de perfil
+                  </label>
+                  <input id="rolitas-profile-photo" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+                  <small class="rolitas-profile-hint">JPG, PNG o WebP. Máximo 5 MB.</small>
+                  <button id="rolitas-profile-save" type="submit">Guardar perfil</button>
+                  <p id="rolitas-profile-feedback" role="status" aria-live="polite"></p>
+                </form>
+              </section>
 
               <!-- PERSONALIZACIÓN -->
 
