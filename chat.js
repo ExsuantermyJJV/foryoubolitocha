@@ -58,7 +58,9 @@ import {
 
   onSnapshot,
 
-  serverTimestamp
+  serverTimestamp,
+
+  runTransaction
 
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -728,6 +730,14 @@ let attachmentInput = null;
 
 let attachmentButton = null;
 
+let viewOnceButton = null;
+
+let attachmentPreview = null;
+
+let previewObjectUrls = [];
+
+let sendAsViewOnce = false;
+
 function ensureAttachmentPicker() {
 
   if (!sendForm || attachmentInput) return;
@@ -756,22 +766,33 @@ function ensureAttachmentPicker() {
 
   attachmentButton.setAttribute("aria-label", "Adjuntar archivos");
 
+  viewOnceButton = document.createElement("button");
+  viewOnceButton.type = "button";
+  viewOnceButton.className = "chat-view-once-toggle";
+  viewOnceButton.textContent = "1";
+  viewOnceButton.title = "Enviar para ver una sola vez";
+  viewOnceButton.setAttribute("aria-label", "Enviar para ver una sola vez");
+  viewOnceButton.setAttribute("aria-pressed", "false");
+  viewOnceButton.hidden = true;
+  viewOnceButton.addEventListener("click", () => {
+    sendAsViewOnce = !sendAsViewOnce;
+    viewOnceButton.classList.toggle("is-active", sendAsViewOnce);
+    viewOnceButton.setAttribute("aria-pressed", String(sendAsViewOnce));
+    viewOnceButton.textContent = sendAsViewOnce ? "1 · Activado" : "1 · Ver una vez";
+  });
+
+  attachmentPreview = document.createElement("div");
+  attachmentPreview.className = "chat-attachment-preview";
+  attachmentPreview.hidden = true;
+
   attachmentButton.addEventListener("click", () => attachmentInput.click());
 
   attachmentInput.addEventListener("change", () => {
-
-    const count = attachmentInput.files?.length || 0;
-
-    if (sendError) {
-
-      sendError.textContent = count
-
-        ? `${count} archivo(s) seleccionado(s). Pulsa enviar para compartirlos.`
-
-        : "";
-
-    }
-
+    sendAsViewOnce = false;
+    viewOnceButton.classList.remove("is-active");
+    viewOnceButton.setAttribute("aria-pressed", "false");
+    viewOnceButton.textContent = "1 · Ver una vez";
+    renderAttachmentPreview();
   });
 
   const style = document.createElement("style");
@@ -780,7 +801,17 @@ function ensureAttachmentPicker() {
 
     .chat-attach-button{width:40px;height:40px;flex:0 0 40px;border:0;border-radius:50%;background:#f6e5ef;color:#a94f85;font-size:27px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 
-    .chat-attach-button:disabled{opacity:.5;cursor:wait}
+    .chat-attach-button:disabled,.chat-view-once-toggle:disabled{opacity:.5;cursor:wait}
+    .chat-attachment-preview{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:8px 0 5px;padding:9px 10px;border:1px solid #efdce8;border-radius:14px;background:#fff8fc;box-shadow:0 3px 12px rgba(112,65,91,.06)}
+    .chat-attachment-preview[hidden]{display:none!important}
+    .chat-attachment-preview-list{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow-x:auto}
+    .chat-attachment-preview-item{flex:0 0 54px;width:54px;height:54px;border-radius:10px;overflow:hidden;background:#f0e5ec;border:1px solid #ead4e1}
+    .chat-attachment-preview-item img,.chat-attachment-preview-item video{width:100%;height:100%;object-fit:cover;display:block}
+    .chat-attachment-preview-file{height:100%;display:grid;place-items:center;color:#9c5480;font-size:20px}
+    .chat-attachment-preview-name{max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:#765b6d}
+    .chat-view-once-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 11px;border:1px solid #e5c4d7;border-radius:18px;background:#fff;color:#a94f85;font-size:11px;font-weight:750;cursor:pointer;white-space:nowrap}
+    .chat-view-once-toggle[hidden]{display:none!important}
+    .chat-view-once-toggle.is-active{background:linear-gradient(145deg,#b34f91,#7e3b78);border-color:#8e3e78;color:#fff;box-shadow:0 0 0 2px rgba(179,79,145,.12)}
 
     .chat-attachment{display:flex;flex-direction:column;gap:6px;margin:2px 0 8px;max-width:min(100%,280px)}
 
@@ -796,11 +827,19 @@ function ensureAttachmentPicker() {
 
   document.head.appendChild(style);
 
+  const previewList = document.createElement("div");
+  previewList.className = "chat-attachment-preview-list";
+  attachmentPreview.append(previewList, viewOnceButton);
+  attachmentPreview._list = previewList;
+  if (sendForm.parentNode) sendForm.parentNode.insertBefore(attachmentPreview, sendForm);
+
   const inputAnchor = messageInput || sendButton;
 
   if (inputAnchor && inputAnchor.parentNode === sendForm) {
 
     sendForm.insertBefore(attachmentButton, inputAnchor);
+
+    
 
     sendForm.insertBefore(attachmentInput, attachmentButton.nextSibling);
 
@@ -810,6 +849,56 @@ function ensureAttachmentPicker() {
 
   }
 
+}
+
+
+function renderAttachmentPreview() {
+  if (!attachmentPreview || !attachmentInput) return;
+  previewObjectUrls.forEach((url) => URL.revokeObjectURL(url));
+  previewObjectUrls = [];
+
+  const files = Array.from(attachmentInput.files || []);
+  const list = attachmentPreview._list;
+  if (!list) return;
+  list.replaceChildren();
+
+  if (!files.length) {
+    attachmentPreview.hidden = true;
+    viewOnceButton.hidden = true;
+    sendAsViewOnce = false;
+    return;
+  }
+
+  attachmentPreview.hidden = false;
+  const hasPhotoOrVideo = files.some(file =>
+    file.type.startsWith("image/") || file.type.startsWith("video/")
+  );
+  viewOnceButton.hidden = !hasPhotoOrVideo;
+
+  files.slice(0, 5).forEach(file => {
+    const item = document.createElement("div");
+    item.className = "chat-attachment-preview-item";
+    if (file.type.startsWith("image/") || file.type.startsWith("video/")) {
+      const url = URL.createObjectURL(file);
+      previewObjectUrls.push(url);
+      const media = document.createElement(file.type.startsWith("video/") ? "video" : "img");
+      media.src = url;
+      if (media.tagName === "IMG") media.alt = file.name;
+      if (media.tagName === "VIDEO") media.muted = true;
+      item.appendChild(media);
+    } else {
+      const icon = document.createElement("span");
+      icon.className = "chat-attachment-preview-file";
+      icon.innerHTML = '<i class="fa-regular fa-file"></i>';
+      item.appendChild(icon);
+    }
+    list.appendChild(item);
+  });
+
+  const label = document.createElement("span");
+  label.className = "chat-attachment-preview-name";
+  label.textContent = files.length === 1 ? files[0].name : `${files.length} archivos`;
+  list.appendChild(label);
 }
 
 ensureAttachmentPicker();
@@ -994,7 +1083,217 @@ function ensureImageViewer() {
 
 }
 
-function createAttachmentElement(attachment) {
+
+let viewOnceOverlay = null;
+
+function ensureViewOnceViewer() {
+  if (viewOnceOverlay) return viewOnceOverlay;
+
+  const style = document.createElement("style");
+  style.id = "rolitas-view-once-styles";
+  style.textContent = `
+    .rolitas-view-once-overlay{position:fixed;inset:0;z-index:1000000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:22px;box-sizing:border-box;background:#09070d;color:#fff}
+    .rolitas-view-once-overlay[hidden]{display:none!important}
+    .rolitas-view-once-overlay .rolitas-once-media{display:block;max-width:96vw;max-height:78vh;object-fit:contain;border-radius:12px;-webkit-user-drag:none;user-select:none;-webkit-user-select:none}\n    .rolitas-view-once-overlay::after{content:"NUESTRAS ROLITAS · CONTENIDO PRIVADO";position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;pointer-events:none;color:rgba(255,255,255,.16);font-size:clamp(12px,2vw,20px);font-weight:800;letter-spacing:.12em;text-align:center;transform:rotate(-24deg);text-shadow:0 1px 2px #000;opacity:.75}
+    .rolitas-view-once-overlay video{width:min(96vw,850px);background:#000}
+    .rolitas-view-once-close{position:absolute;top:16px;right:17px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:28px;cursor:pointer}
+    .rolitas-view-once-caption{font-size:12px;color:rgba(255,255,255,.8);text-align:center}
+    .chat-view-once-card{display:flex;align-items:center;gap:12px;width:min(100%,260px);padding:13px 14px;box-sizing:border-box;border:1px solid rgba(190,115,164,.28);border-radius:15px;background:linear-gradient(135deg,rgba(190,115,164,.13),rgba(255,255,255,.07));color:inherit;text-align:left;cursor:pointer}
+    .chat-view-once-card:disabled{opacity:.68;cursor:default}
+    .chat-view-once-icon{display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border-radius:13px;background:linear-gradient(145deg,#c66aa2,#87518e);color:white;font-size:21px}
+    .chat-view-once-copy{display:flex;min-width:0;flex-direction:column;gap:3px}
+    .chat-view-once-copy strong{font-size:12px}
+    .chat-view-once-copy small{font-size:10px;opacity:.72}
+  `;
+  document.head.appendChild(style);
+
+  viewOnceOverlay = document.createElement("div");
+  viewOnceOverlay.className = "rolitas-view-once-overlay";
+  viewOnceOverlay.hidden = true;
+  viewOnceOverlay.setAttribute("role", "dialog");
+  viewOnceOverlay.setAttribute("aria-modal", "true");
+  viewOnceOverlay.setAttribute("aria-label", "Contenido de una sola visualización");
+
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "rolitas-view-once-close";
+  close.textContent = "×";
+  close.setAttribute("aria-label", "Cerrar contenido");
+
+  const caption = document.createElement("p");
+  caption.className = "rolitas-view-once-caption";
+  caption.textContent = "Este contenido ya no podrá volver a abrirse desde el chat.";
+
+  const mediaHost = document.createElement("div");
+  mediaHost.className = "rolitas-view-once-media-host";
+
+  const closeViewer = () => {
+    const media = mediaHost.querySelector("video");
+    if (media) {
+      media.pause();
+      media.removeAttribute("src");
+      media.load();
+    }
+    mediaHost.replaceChildren();
+    viewOnceOverlay.hidden = true;
+    document.body.classList.remove("rolitas-view-once-open");
+  };
+
+  close.addEventListener("click", closeViewer);
+
+  // Protección disuasoria del navegador: cerrar el visor al perder foco,
+  // cambiar de pestaña o recibir Impr Pant. No bloquea capturas nativas.
+  const protectVisibleContent = () => {
+    if (!viewOnceOverlay || viewOnceOverlay.hidden) return;
+    closeViewer();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) protectVisibleContent();
+  });
+  window.addEventListener("blur", protectVisibleContent);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "PrintScreen" && viewOnceOverlay && !viewOnceOverlay.hidden) {
+      event.preventDefault();
+      protectVisibleContent();
+    }
+  }, true);
+  viewOnceOverlay.addEventListener("contextmenu", (event) => event.preventDefault());
+  viewOnceOverlay.addEventListener("dragstart", (event) => event.preventDefault());
+
+  viewOnceOverlay.append(close, mediaHost, caption);
+  document.body.appendChild(viewOnceOverlay);
+  viewOnceOverlay._show = ({ url, type, name }) => {
+    mediaHost.replaceChildren();
+    let media;
+    if (type.startsWith("video/")) {
+      media = document.createElement("video");
+      media.controls = true;
+      media.autoplay = true;
+      media.playsInline = true;
+      media.setAttribute("controlsList", "nodownload noplaybackrate");
+      media.addEventListener("ended", closeViewer, { once: true });
+    } else {
+      media = document.createElement("img");
+      media.alt = name || "Foto de una sola visualización";
+    }
+    media.className = "rolitas-once-media";
+    media.src = url;
+    mediaHost.appendChild(media);
+    viewOnceOverlay.hidden = false;
+    document.body.classList.add("rolitas-view-once-open");
+    close.focus();
+    if (type.startsWith("video/")) {
+      media.play().catch(() => {
+        caption.textContent = "Pulsa reproducir para ver el video. Al terminar se cerrará.";
+      });
+    }
+  };
+  viewOnceOverlay._close = closeViewer;
+  return viewOnceOverlay;
+}
+
+// Evita aperturas simultáneas desde varios clics de la misma pestaña.
+const viewOnceOpening = new Set();
+
+async function consumeViewOnceMessage(messageId, attachment, senderUid) {
+  if (!currentUser || !messageId || !attachment?.viewOnce) return false;
+
+  // El remitente conserva acceso a su copia. El límite de una apertura
+  // se aplica individualmente a la cuenta destinataria.
+  if (senderUid === currentUser.uid) return true;
+
+  const messageRef = doc(messagesRef, messageId);
+
+  // La decisión se toma leyendo el estado REAL del servidor dentro de una
+  // transacción. Dos pestañas/dispositivos no pueden consumirlo dos veces.
+  return await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(messageRef);
+    if (!snapshot.exists()) return false;
+
+    const data = snapshot.data();
+    const storedAttachment = data.attachment || {};
+
+    // Verificar que sigue siendo el mismo mensaje de visualización única
+    // y que la persona autenticada no es quien lo envió.
+    if (
+      data.senderUid !== senderUid ||
+      data.senderUid === currentUser.uid ||
+      storedAttachment.viewOnce !== true ||
+      !storedAttachment.url ||
+      storedAttachment.url !== attachment.url
+    ) return false;
+
+    const viewedBy = storedAttachment.viewedBy || {};
+    if (Object.prototype.hasOwnProperty.call(viewedBy, currentUser.uid)) {
+      return false;
+    }
+
+    transaction.update(messageRef, {
+      [`attachment.viewedBy.${currentUser.uid}`]: serverTimestamp()
+    });
+
+    return true;
+  });
+}
+
+async function openViewOnceAttachment(messageId, attachment, senderUid) {
+  if (!attachment?.url || !currentUser || !messageId) return;
+
+  const isSender = senderUid === currentUser.uid;
+  const alreadyViewed = Boolean(attachment.viewedBy?.[currentUser.uid]);
+
+  if (!isSender && alreadyViewed) {
+    if (sendError) sendError.textContent = "Este contenido ya fue abierto.";
+    return;
+  }
+
+  if (viewOnceOpening.has(messageId)) return;
+  viewOnceOpening.add(messageId);
+
+  const card = messagesBox?.querySelector(
+    `[data-message-id="${CSS.escape(messageId)}"] .chat-view-once-card`
+  );
+  if (card) {
+    card.disabled = true;
+    card.setAttribute("aria-busy", "true");
+  }
+
+  try {
+    if (!isSender) {
+      const consumed = await consumeViewOnceMessage(messageId, attachment, senderUid);
+      if (!consumed) {
+        if (sendError) sendError.textContent = "Este contenido ya fue abierto o no está disponible.";
+        // No se muestra el contenido si Firestore no confirma el consumo.
+        return;
+      }
+    }
+
+    ensureViewOnceViewer()._show({
+      url: attachment.url,
+      type: attachment.contentType || "",
+      name: attachment.name || "Contenido"
+    });
+  } catch (error) {
+    console.error("No se pudo abrir el contenido de una sola visualización:", error);
+    if (sendError) {
+      sendError.textContent = error.code === "permission-denied"
+        ? "Firebase bloqueó el registro de visualización. Revisa las reglas de Firestore."
+        : "No se pudo confirmar la apertura. Por seguridad, el contenido no se mostrará.";
+    }
+  } finally {
+    viewOnceOpening.delete(messageId);
+    if (card && card.isConnected) {
+      // Para el destinatario se mantiene bloqueado tras el intento exitoso.
+      // Si falló la transacción, se habilita para permitir reintentar.
+      const latest = lastRenderedDocs.find((entry) => entry.id === messageId)?.data();
+      const consumed = Boolean(latest?.attachment?.viewedBy?.[currentUser?.uid]);
+      card.disabled = !isSender && (consumed || alreadyViewed);
+      card.removeAttribute("aria-busy");
+    }
+  }
+}
+
+function createAttachmentElement(attachment, messageId, senderUid) {
 
   const wrapper = document.createElement("div");
 
@@ -1006,7 +1305,36 @@ function createAttachmentElement(attachment) {
 
   const name = attachment?.name || "Archivo adjunto";
 
-  if (url && type.startsWith("image/")) {
+  const isImageOrVideo = type.startsWith("image/") || type.startsWith("video/");
+
+  if (attachment?.viewOnce && isImageOrVideo) {
+    const isSender = senderUid === currentUser?.uid;
+    const viewed = Boolean(attachment.viewedBy?.[currentUser?.uid]);
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "chat-view-once-card";
+    card.disabled = !isSender && viewed;
+    const icon = document.createElement("span");
+    icon.className = "chat-view-once-icon";
+    icon.textContent = "1";
+    const copy = document.createElement("span");
+    copy.className = "chat-view-once-copy";
+    const heading = document.createElement("strong");
+    heading.textContent = type.startsWith("video/") ? "Video · Ver una vez" : "Foto · Ver una vez";
+    const sub = document.createElement("small");
+    sub.textContent = viewed && !isSender
+      ? "Ya abriste este contenido"
+      : isSender
+        ? (Object.keys(attachment.viewedBy || {}).length ? "Abierta" : "Enviada · Ver contenido")
+        : "Pulsa para abrir · Solo una vez";
+    copy.append(heading, sub);
+    card.append(icon, copy);
+    if (!viewed || isSender) {
+      card.addEventListener("click", () => openViewOnceAttachment(messageId, attachment, senderUid));
+    }
+    wrapper.appendChild(card);
+
+  } else if (url && type.startsWith("image/")) {
 
     const image = document.createElement("img");
 
@@ -2316,7 +2644,7 @@ function renderMessages(docs, { initial = false } = {}) {
 
     if (data.attachment && typeof data.attachment === "object") {
 
-      bubble.appendChild(createAttachmentElement(data.attachment));
+      bubble.appendChild(createAttachmentElement(data.attachment, item.id, data.senderUid));
 
     }
 
@@ -3460,7 +3788,11 @@ sendForm?.addEventListener("submit", async (event) => {
 
           url: downloadURL,
 
-          storagePath: path
+          storagePath: path,
+
+          ...(sendAsViewOnce && (file.type.startsWith("image/") || file.type.startsWith("video/"))
+            ? { viewOnce: true, viewedBy: {} }
+            : {})
 
         },
 
@@ -3473,6 +3805,15 @@ sendForm?.addEventListener("submit", async (event) => {
     if (messageInput) messageInput.value = "";
 
     if (attachmentInput) attachmentInput.value = "";
+    renderAttachmentPreview();
+
+    sendAsViewOnce = false;
+    if (viewOnceButton) {
+      viewOnceButton.classList.remove("is-active");
+      viewOnceButton.setAttribute("aria-pressed", "false");
+      viewOnceButton.textContent = "1 · Ver una vez";
+      viewOnceButton.title = "Enviar para ver una sola vez";
+    }
 
     clearReplyTarget();
 
@@ -3958,3 +4299,26 @@ function stopCapsuleSync() {
   }
   capsuleCurrentEntries = [];
 }
+
+
+/* Protección disuasoria del visor de una sola visualización.
+   Los navegadores web no permiten bloquear de forma fiable capturas del SO. */
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && viewOnceOverlay && !viewOnceOverlay.hidden) {
+    viewOnceOverlay._close?.();
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (!viewOnceOverlay || viewOnceOverlay.hidden) return;
+  if (event.key === "PrintScreen") {
+    event.preventDefault();
+    viewOnceOverlay._close?.();
+  }
+});
+document.addEventListener("contextmenu", (event) => {
+  if (viewOnceOverlay && !viewOnceOverlay.hidden) event.preventDefault();
+});
+
+window.addEventListener("beforeunload", () => {
+  previewObjectUrls.forEach(url => URL.revokeObjectURL(url));
+});

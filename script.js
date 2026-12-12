@@ -55,8 +55,36 @@ const homeButtons = $$("[data-go-home]");
 
 
 
-let currentApp = "home";
+let currentApp = "messages";
 let appHistory = [];
+
+// Acceso cerrado por defecto: ninguna pantalla privada se muestra hasta que
+// Firebase confirme una de las dos cuentas autorizadas en chat.js.
+let rolitasAuthResolved = Object.prototype.hasOwnProperty.call(
+  window,
+  "rolitasAuthUser"
+);
+let rolitasAuthenticated = Boolean(window.rolitasAuthUser);
+
+function applyRolitasAccess(user) {
+  rolitasAuthResolved = true;
+  rolitasAuthenticated = Boolean(user && user.uid);
+
+  if (!rolitasAuthenticated) {
+    // La pantalla de Mensajes contiene la puerta de autenticación.
+    appHistory = [];
+    showScreen("messages");
+    return;
+  }
+
+  // Al iniciar sesión correctamente, abrir la pantalla principal.
+  appHistory = [];
+  showScreen("home");
+}
+
+window.addEventListener("rolitas:auth-state", event => {
+  applyRolitasAccess(event.detail?.user || null);
+});
 
 
 /* 3. RELOJ DEL TELÉFONO */
@@ -112,6 +140,17 @@ function getScreen(appName) {
 const appScrollPositions = new Map();
 
 function showScreen(appName) {
+  // Mientras Firebase restaura la sesión, mantener todas las apps cerradas.
+  if (!rolitasAuthResolved) {
+    getAllAppScreens().forEach(screen => { screen.hidden = true; });
+    return false;
+  }
+
+  // Sin sesión autorizada, solo se permite la pantalla que contiene el login.
+  if (!rolitasAuthenticated && appName !== "messages") {
+    appName = "messages";
+  }
+
   const target = getScreen(appName);
 
   if (!target) return false;
@@ -158,6 +197,11 @@ function showScreen(appName) {
 }
 
 function openApp(appName) {
+  if (!rolitasAuthResolved) return;
+  if (!rolitasAuthenticated) {
+    showScreen("messages");
+    return;
+  }
   if (!appName || appName === currentApp) return;
 
   if (!getScreen(appName)) {
@@ -173,6 +217,11 @@ function openApp(appName) {
 }
 
 function goBack() {
+  if (!rolitasAuthResolved) return;
+  if (!rolitasAuthenticated) {
+    showScreen("messages");
+    return;
+  }
   if (currentApp === "home") return;
 
   const previous = appHistory.pop();
@@ -185,8 +234,9 @@ function goBack() {
 }
 
 function goHome() {
+  if (!rolitasAuthResolved) return;
   appHistory = [];
-  showScreen("home");
+  showScreen(rolitasAuthenticated ? "home" : "messages");
 }
 
 // Delegación: también detecta iconos creados luego por módulos como Juegos.
@@ -213,6 +263,13 @@ phoneScreen?.addEventListener("click", event => {
 window.openRolitasApp = openApp;
 window.goRolitasHome = goHome;
 window.goRolitasBack = goBack;
+
+// Evita mostrar fugazmente la pantalla de inicio antes de validar Firebase.
+if (!rolitasAuthResolved) {
+  getAllAppScreens().forEach(screen => { screen.hidden = true; });
+} else {
+  showScreen(rolitasAuthenticated ? "home" : "messages");
+}
 
 homeButtons.forEach(button => {
   button.addEventListener("click", goHome);
