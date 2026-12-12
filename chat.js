@@ -732,6 +732,8 @@ let attachmentButton = null;
 
 let viewOnceButton = null;
 
+let attachmentCancelButton = null;
+
 let attachmentPreview = null;
 
 let previewObjectUrls = [];
@@ -781,6 +783,23 @@ function ensureAttachmentPicker() {
     viewOnceButton.textContent = sendAsViewOnce ? "1 · Activado" : "1 · Ver una vez";
   });
 
+  // Permite retirar la selección completa antes de enviar el archivo.
+  attachmentCancelButton = document.createElement("button");
+  attachmentCancelButton.type = "button";
+  attachmentCancelButton.className = "chat-attachment-cancel";
+  attachmentCancelButton.textContent = "Cancelar";
+  attachmentCancelButton.title = "Quitar los archivos seleccionados";
+  attachmentCancelButton.setAttribute("aria-label", "Cancelar archivos adjuntos");
+  attachmentCancelButton.addEventListener("click", () => {
+    attachmentInput.value = "";
+    sendAsViewOnce = false;
+    viewOnceButton.classList.remove("is-active");
+    viewOnceButton.setAttribute("aria-pressed", "false");
+    viewOnceButton.textContent = "1 · Ver una vez";
+    renderAttachmentPreview();
+    if (sendError) sendError.textContent = "";
+  });
+
   attachmentPreview = document.createElement("div");
   attachmentPreview.className = "chat-attachment-preview";
   attachmentPreview.hidden = true;
@@ -812,6 +831,9 @@ function ensureAttachmentPicker() {
     .chat-view-once-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 11px;border:1px solid #e5c4d7;border-radius:18px;background:#fff;color:#a94f85;font-size:11px;font-weight:750;cursor:pointer;white-space:nowrap}
     .chat-view-once-toggle[hidden]{display:none!important}
     .chat-view-once-toggle.is-active{background:linear-gradient(145deg,#b34f91,#7e3b78);border-color:#8e3e78;color:#fff;box-shadow:0 0 0 2px rgba(179,79,145,.12)}
+    .chat-attachment-cancel{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 11px;border:1px solid #ead3e0;border-radius:18px;background:#fff;color:#98647f;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+    .chat-attachment-cancel:hover{background:#fff0f6;border-color:#d9a9c2;color:#8f3f70}
+    .chat-attachment-cancel:active{transform:scale(.97)}
 
     .chat-attachment{display:flex;flex-direction:column;gap:6px;margin:2px 0 8px;max-width:min(100%,280px)}
 
@@ -829,7 +851,7 @@ function ensureAttachmentPicker() {
 
   const previewList = document.createElement("div");
   previewList.className = "chat-attachment-preview-list";
-  attachmentPreview.append(previewList, viewOnceButton);
+  attachmentPreview.append(previewList, viewOnceButton, attachmentCancelButton);
   attachmentPreview._list = previewList;
   if (sendForm.parentNode) sendForm.parentNode.insertBefore(attachmentPreview, sendForm);
 
@@ -865,11 +887,13 @@ function renderAttachmentPreview() {
   if (!files.length) {
     attachmentPreview.hidden = true;
     viewOnceButton.hidden = true;
+    attachmentCancelButton.hidden = true;
     sendAsViewOnce = false;
     return;
   }
 
   attachmentPreview.hidden = false;
+  attachmentCancelButton.hidden = false;
   const hasPhotoOrVideo = files.some(file =>
     file.type.startsWith("image/") || file.type.startsWith("video/")
   );
