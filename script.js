@@ -689,6 +689,30 @@ homeIndicator?.addEventListener("keydown", event => {
       ? "Pantalla principal"
       : "Pantalla a la derecha");
     if (index === MAIN_PAGE && widgetTemplate) page.append(widgetTemplate.cloneNode(true));
+
+    // La segunda pantalla conserva su encabezado y sus dos relojes.
+    // Se construyen aquí para que sobrevivan a cada render del launcher.
+    if (index === 1) {
+      const clocksHeader = document.createElement("div");
+      clocksHeader.className = "launcher-clocks-header";
+      clocksHeader.innerHTML = `
+        <p class="launcher-clocks-kicker">TU ESPACIO, TU MOMENTO</p>
+        <p class="launcher-clocks-subtitle">Dos horarios, un mismo instante.</p>
+        <div class="launcher-clocks-grid" aria-label="Hora en Colombia y México">
+          <article class="launcher-clock-card" data-clock-zone="America/Bogota">
+            <span class="launcher-clock-country"><span class="launcher-clock-code">CO</span> COLOMBIA</span>
+            <strong class="launcher-clock-time" data-clock-time="America/Bogota">--:--</strong>
+            <small>Hora de Colombia</small>
+          </article>
+          <article class="launcher-clock-card" data-clock-zone="America/Tijuana">
+            <span class="launcher-clock-country"><span class="launcher-clock-code">MX</span> MÉXICO</span>
+            <strong class="launcher-clock-time" data-clock-time="America/Tijuana">--:--</strong>
+            <small>Hora de Tijuana</small>
+          </article>
+        </div>`;
+      page.append(clocksHeader);
+    }
+
     const grid = document.createElement("div");
     grid.className = "app-grid";
     grid.dataset.appGrid = String(index);
@@ -808,13 +832,48 @@ homeIndicator?.addEventListener("keydown", event => {
   });
   launcherObserver.observe(pagesHost, { childList: true, subtree: true });
 
+  const launcherClockFormatters = new Map([
+    ["America/Bogota", new Intl.DateTimeFormat("es-CO", {
+      timeZone: "America/Bogota", hour: "2-digit", minute: "2-digit", hour12: true
+    })],
+    ["America/Tijuana", new Intl.DateTimeFormat("es-MX", {
+      timeZone: "America/Tijuana", hour: "2-digit", minute: "2-digit", hour12: true
+    })]
+  ]);
+
+  function updateLauncherClocks() {
+    pagesHost.querySelectorAll("[data-clock-time]").forEach(clock => {
+      const zone = clock.dataset.clockTime;
+      const formatter = launcherClockFormatters.get(zone);
+      if (!formatter) return;
+      clock.textContent = formatter.format(new Date()).replace(/\s/g, "").toLowerCase();
+    });
+  }
+
+  updateLauncherClocks();
+  window.setInterval(updateLauncherClocks, 1000);
+
   function updatePagePosition() {
-    pagesHost.style.transform = `translate3d(${-state.currentPage * 100}%,0,0)`;
+    // Desplazar exactamente el ancho visible del viewport. Usar porcentajes
+    // sobre un track flex cuyo ancho puede cambiar provoca que la página vecina
+    // quede asomada en algunos tamaños de teléfono.
+    const pageWidth = viewport.clientWidth || home.clientWidth || 0;
+    pagesHost.style.transform = `translate3d(${-state.currentPage * pageWidth}px,0,0)`;
     home.classList.toggle("is-secondary-page", state.currentPage === 1);
     [...(dotsHost?.children || [])].forEach((dot, index) =>
       dot.classList.toggle("is-active", index === state.currentPage)
     );
   }
+
+  // Recalcular la posición al cambiar orientación o tamaño de ventana.
+  let launcherResizeFrame = 0;
+  window.addEventListener("resize", () => {
+    if (launcherResizeFrame) cancelAnimationFrame(launcherResizeFrame);
+    launcherResizeFrame = requestAnimationFrame(() => {
+      launcherResizeFrame = 0;
+      updatePagePosition();
+    });
+  }, { passive: true });
 
   if (dotsHost) {
     dotsHost.replaceChildren();

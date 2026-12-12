@@ -5229,3 +5229,506 @@ body::after {
   display: block !important;
   visibility: hidden !important;
 }
+
+
+/* ==========================================================
+   AJUSTE FINAL: SEGUNDA PANTALLA ARRIBA + PAGINACIÓN SIEMPRE VISIBLE
+   - No reserva el espacio del saludo de la página principal.
+   - Mantiene los relojes cerca de la barra de estado.
+   - Ancla los puntos al borde inferior del escritorio.
+   ========================================================== */
+#phone-home.is-secondary-page .home-welcome {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  flex: 0 0 0 !important;
+}
+
+#phone-home.is-secondary-page .launcher-viewport {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+#phone-home.is-secondary-page .launcher-page[data-launcher-page="1"] {
+  padding-top: 0 !important;
+}
+
+#phone-home.is-secondary-page .launcher-page[data-launcher-page="1"] > :first-child {
+  margin-top: 0 !important;
+}
+
+#phone-home .launcher-page-dots {
+  position: sticky !important;
+  bottom: 0 !important;
+  z-index: 30 !important;
+  display: flex !important;
+  flex: 0 0 30px !important;
+  width: 100% !important;
+  min-height: 30px !important;
+  height: 30px !important;
+  margin: auto 0 0 !important;
+  padding: 6px 0 max(6px, env(safe-area-inset-bottom)) !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: linear-gradient(180deg, transparent 0%, rgba(17,12,22,.78) 75%) !important;
+  pointer-events: none !important;
+}
+
+body[data-theme="light"] #phone-home .launcher-page-dots {
+  background: linear-gradient(180deg, transparent 0%, rgba(255,248,252,.88) 75%) !important;
+}
+
+body[data-theme="dark"] #phone-home .launcher-page-dots,
+body[data-theme="black"] #phone-home .launcher-page-dots {
+}
+
+/* ==========================================================
+   FIX DEFINITIVO DE SCROLL INTERNO DEL TELEFONO
+   - El scroll vertical ocurre dentro de #phone-home.
+   - Los iconos permiten pan-y; el arrastre solo bloquea el gesto
+     después de activar el modo de reordenamiento.
+   - El viewport recorta horizontalmente sin convertirse en otro
+     contenedor de scroll vertical.
+   - Los puntos permanecen visibles al fondo del escritorio.
+   ========================================================== */
+.phone-screen {
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0 !important;
+}
+
+#phone-home.home-screen {
+  position: relative !important;
+  display: flex !important;
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  flex-direction: column !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  touch-action: pan-y !important;
+  scrollbar-width: none !important;
+}
+
+#phone-home.home-screen::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* Un único propietario del scroll vertical: la pantalla de inicio. */
+#phone-home .launcher-viewport {
+  position: relative !important;
+  display: block !important;
+  flex: 0 0 auto !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+  overscroll-behavior: auto !important;
+  -webkit-overflow-scrolling: auto !important;
+  touch-action: pan-y !important;
+  contain: none !important;
+  clip-path: none !important;
+}
+
+#phone-home .launcher-pages {
+  display: flex !important;
+  position: relative !important;
+  width: 100% !important;
+  min-width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  align-items: flex-start !important;
+  overflow: visible !important;
+  flex-wrap: nowrap !important;
+}
+
+#phone-home .launcher-page {
+  display: flex !important;
+  position: relative !important;
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  min-width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  align-self: flex-start !important;
+}
+
+/* No bloquear el gesto vertical al empezar sobre un icono.
+   El modo arrastre conserva touch-action:none solo tras long-press. */
+#phone-home .launcher-slot,
+#phone-home .launcher-slot > .app-icon,
+#phone-home .launcher-page .app-icon {
+  touch-action: pan-y !important;
+}
+
+#phone-home.is-reordering,
+#phone-home.is-reordering .launcher-viewport,
+#phone-home.is-reordering .launcher-pages,
+#phone-home.is-reordering .launcher-page,
+#phone-home.is-reordering .launcher-slot,
+#phone-home.is-reordering .app-grid,
+#phone-home.is-reordering .launcher-page .app-icon {
+  touch-action: none !important;
+}
+
+/* Indicadores fijos dentro del teléfono, independientes del contenido. */
+#phone-home .launcher-page-dots {
+  position: sticky !important;
+  bottom: 0 !important;
+  z-index: 35 !important;
+  flex: 0 0 30px !important;
+  width: 100% !important;
+  min-height: 30px !important;
+  height: 30px !important;
+  margin: auto 0 0 !important;
+  padding: 6px 0 max(6px, env(safe-area-inset-bottom)) !important;
+  align-self: stretch !important;
+  background: linear-gradient(180deg, transparent 0%, rgba(17,12,22,.78) 75%) !important;
+  pointer-events: none !important;
+}
+
+body[data-theme="light"] #phone-home .launcher-page-dots {
+  background: linear-gradient(180deg, transparent 0%, rgba(255,248,252,.9) 75%) !important;
+}
+
+body[data-theme="dark"] #phone-home .launcher-page-dots,
+body[data-theme="black"] #phone-home .launcher-page-dots {
+}
+
+
+
+/* ==========================================================
+   SEGUNDA PANTALLA: TARJETAS DE RELOJ PREMIUM + ESPACIO LIMPIO
+   Mantiene el scroll dentro del teléfono y recupera el diseño
+   de los relojes sin modificar el HTML ni el JavaScript.
+   ========================================================== */
+#phone-home.home-screen {
+  overscroll-behavior-y: contain !important;
+  overscroll-behavior-x: none !important;
+}
+
+#phone-home.is-secondary-page .launcher-page[data-launcher-page="1"] {
+  gap: 0 !important;
+  padding: 0 0 8px !important;
+}
+
+#phone-home.is-secondary-page .launcher-clocks-header {
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  margin: 2px 0 18px !important;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+
+#phone-home .launcher-clocks-kicker {
+  margin: 0 0 7px !important;
+  color: var(--pink-bright, #ff83bd) !important;
+  font-size: 10px !important;
+  line-height: 1.35 !important;
+  font-weight: 800 !important;
+  letter-spacing: .15em !important;
+  text-transform: uppercase !important;
+}
+
+#phone-home .launcher-clocks-subtitle {
+  margin: 0 0 14px !important;
+  color: var(--text-secondary, rgba(255,255,255,.68)) !important;
+  font-size: 13px !important;
+  line-height: 1.45 !important;
+  font-weight: 500 !important;
+}
+
+#phone-home .launcher-clocks-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+
+#phone-home .launcher-clock-card {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
+  min-width: 0 !important;
+  min-height: 104px !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+  padding: 13px 12px 12px !important;
+  border: 1px solid rgba(244,166,204,.19) !important;
+  border-radius: 19px !important;
+  background:
+    radial-gradient(circle at 100% 100%, rgba(255,131,189,.13), transparent 43%),
+    linear-gradient(145deg, rgba(255,255,255,.085), rgba(255,255,255,.025)) !important;
+  box-shadow: 0 8px 22px rgba(0,0,0,.10), inset 0 1px 0 rgba(255,255,255,.055) !important;
+  -webkit-backdrop-filter: blur(14px) !important;
+  backdrop-filter: blur(14px) !important;
+}
+
+#phone-home .launcher-clock-country {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  margin: 0 0 8px !important;
+  color: var(--pink, #f4a6cc) !important;
+  font-size: 9px !important;
+  line-height: 1.2 !important;
+  font-weight: 800 !important;
+  letter-spacing: .11em !important;
+  white-space: nowrap !important;
+}
+
+#phone-home .launcher-clock-code {
+  display: inline-grid !important;
+  place-items: center !important;
+  flex: 0 0 22px !important;
+  width: 22px !important;
+  height: 20px !important;
+  border-radius: 7px !important;
+  color: #fff !important;
+  background: rgba(255,131,189,.18) !important;
+  font-size: 9px !important;
+  letter-spacing: .02em !important;
+}
+
+#phone-home .launcher-clock-time {
+  display: block !important;
+  margin: 0 0 5px !important;
+  color: var(--text-primary, #fff) !important;
+  font-size: clamp(21px, 6vw, 27px) !important;
+  line-height: 1.08 !important;
+  font-weight: 800 !important;
+  letter-spacing: -.055em !important;
+  white-space: nowrap !important;
+  font-variant-numeric: tabular-nums !important;
+  text-shadow: 0 2px 12px rgba(255,131,189,.12) !important;
+}
+
+#phone-home .launcher-clock-card small {
+  display: block !important;
+  margin: 0 !important;
+  color: var(--text-secondary, rgba(255,255,255,.62)) !important;
+  font-size: 9px !important;
+  line-height: 1.3 !important;
+  font-weight: 500 !important;
+}
+
+/* Cuando la segunda página no tiene apps, no reservar las 9 casillas vacías. */
+#phone-home .launcher-page[data-launcher-page="1"] .app-grid:not(:has(.app-icon)) {
+  display: none !important;
+  min-height: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+/* Las tarjetas no deben heredar estilos globales de textos de otras apps. */
+#phone-home .launcher-clocks-header p {
+  max-width: 100% !important;
+  overflow-wrap: normal !important;
+}
+
+body[data-theme="light"] #phone-home .launcher-clock-card {
+  border-color: rgba(177,104,145,.20) !important;
+  background:
+    radial-gradient(circle at 100% 100%, rgba(220,126,174,.12), transparent 43%),
+    linear-gradient(145deg, rgba(255,255,255,.96), rgba(255,244,250,.88)) !important;
+  box-shadow: 0 8px 22px rgba(112,65,91,.08), inset 0 1px 0 rgba(255,255,255,.95) !important;
+}
+body[data-theme="light"] #phone-home .launcher-clock-time {
+  color: #382536 !important;
+  text-shadow: none !important;
+}
+body[data-theme="light"] #phone-home .launcher-clock-country {
+  color: #a94f80 !important;
+}
+body[data-theme="light"] #phone-home .launcher-clock-card small,
+body[data-theme="light"] #phone-home .launcher-clocks-subtitle {
+  color: #806b7a !important;
+}
+body[data-theme="black"] #phone-home .launcher-clock-card {
+  border-color: rgba(244,166,204,.16) !important;
+  background:
+    radial-gradient(circle at 100% 100%, rgba(255,131,189,.10), transparent 43%),
+    linear-gradient(145deg, rgba(255,255,255,.055), rgba(255,255,255,.012)) !important;
+  box-shadow: 0 8px 24px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.035) !important;
+}
+
+@media (max-width: 360px) {
+  #phone-home .launcher-clocks-grid { gap: 7px !important; }
+  #phone-home .launcher-clock-card { padding: 11px 9px 10px !important; min-height: 98px !important; }
+  #phone-home .launcher-clock-time { font-size: clamp(19px, 5.8vw, 23px) !important; }
+}
+
+
+/* PAGINACION: quitar únicamente el fondo oscuro detrás de los puntos. */
+#phone-home .launcher-page-dots {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+#phone-home .launcher-page-dots::before,
+#phone-home .launcher-page-dots::after {
+  content: none !important;
+  display: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+
+/* ==========================================================
+   AJUSTE FINAL SOLICITADO
+   1) Quitar completamente la franja oscura de la paginación.
+   2) Permitir scroll dentro del teléfono y encadenarlo a la
+      página exterior únicamente al llegar a los extremos.
+   3) Permitir el gesto vertical también al comenzar sobre iconos.
+   ========================================================== */
+
+/* La pantalla de inicio es el único scroll vertical interno. */
+#phone-home.home-screen {
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  touch-action: pan-y !important;
+  scrollbar-width: none !important;
+}
+
+#phone-home.home-screen::-webkit-scrollbar {
+  display: none !important;
+}
+
+/* El viewport solo recorta horizontalmente las dos páginas;
+   no crea un segundo contenedor vertical que capture el gesto. */
+#phone-home .launcher-viewport {
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+  overscroll-behavior-y: auto !important;
+  touch-action: pan-y !important;
+  contain: none !important;
+  clip-path: none !important;
+}
+
+/* No bloquear el scroll nativo cuando el dedo comienza sobre un icono.
+   El arrastre sigue activándose con la pulsación larga del script. */
+#phone-home .launcher-slot > .app-icon,
+#phone-home .launcher-page .app-icon {
+  touch-action: pan-y !important;
+}
+
+/* Durante un arrastre ya iniciado, se reserva el gesto al organizador. */
+#phone-home.is-reordering,
+#phone-home.is-reordering .launcher-viewport,
+#phone-home.is-reordering .launcher-pages,
+#phone-home.is-reordering .launcher-page,
+#phone-home.is-reordering .app-grid,
+#phone-home.is-reordering .app-icon {
+  touch-action: none !important;
+}
+
+/* El navegador debe poder continuar el desplazamiento en el documento
+   cuando #phone-home alcanza scrollTop 0 o su límite inferior. */
+.phone-screen {
+  overscroll-behavior-y: auto !important;
+}
+html, body {
+  overscroll-behavior-y: auto !important;
+}
+
+/* Puntos sin banda, sombra, degradado ni pseudo-elementos oscuros. */
+#phone-home .launcher-page-dots,
+#phone-home .launcher-page-dots::before,
+#phone-home .launcher-page-dots::after {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+
+
+/* ==========================================================
+   FIX: EVITAR QUE LA VISTA DE MENSAJES QUEDE MOCHADA
+   La pantalla de la app puede desplazarse verticalmente igual
+   que las demás aplicaciones, sin recortar su contenido.
+   ========================================================== */
+.app-view:has(#firebase-chat) {
+  min-height: 0 !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  overscroll-behavior-y: contain;
+  padding-bottom: 42px !important;
+}
+
+.app-view:has(#firebase-chat) #firebase-chat {
+  min-height: max-content !important;
+  overflow: visible !important;
+}
+
+/* El área de mensajes conserva su propio desplazamiento interno. */
+.app-view:has(#firebase-chat) .chat-messages {
+  min-height: 180px;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+
+/* ==========================================================
+   FIX DEFINITIVO: AL ABRIR UNA APP, OCULTAR EL ESCRITORIO.
+   La regla #phone-home.home-screen usa display:flex !important;
+   por eso [hidden] por sí solo no tenía prioridad suficiente.
+   ========================================================== */
+.app-screen[hidden],
+#phone-home.home-screen[hidden] {
+  display: none !important;
+}
+
+/* La aplicación activa ocupa el espacio interior completo del teléfono. */
+.phone-screen > .app-screen:not([hidden]) {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+}
+
+/* El encabezado queda fijo y el contenido de cada aplicación
+   se desplaza dentro del área restante, sin quedar debajo del
+   indicador inferior del teléfono. */
+.phone-screen > .app-view:not([hidden]) {
+  min-height: 0 !important;
+  max-height: 100% !important;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-bottom: 34px;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* En Mensajes, el contenedor Firebase no debe crecer más que
+   el área disponible ni empujar el resto de la aplicación. */
+.phone-screen > .app-view:has(#firebase-chat):not([hidden]) #firebase-chat {
+  min-height: 0 !important;
+  flex: 1 1 auto !important;
+}
