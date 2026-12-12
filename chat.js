@@ -2673,11 +2673,6 @@ if (profilePhotoInput) {
       profilePhotoInput.value = "";
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      if (profileFeedback) profileFeedback.textContent = "La imagen supera los 5 MB.";
-      profilePhotoInput.value = "";
-      return;
-    }
     selectedProfilePhoto = file;
     removeProfilePhoto = false;
     const previewUrl = URL.createObjectURL(file);
@@ -2699,11 +2694,6 @@ if (onboardingPhotoInput) {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
       if (onboardingFeedback) onboardingFeedback.textContent = "Selecciona una imagen válida.";
-      onboardingPhotoInput.value = "";
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      if (onboardingFeedback) onboardingFeedback.textContent = "La imagen supera los 5 MB.";
       onboardingPhotoInput.value = "";
       return;
     }
@@ -2752,8 +2742,8 @@ if (onboardingForm) {
     }
     onboardingNameInput?.removeAttribute("aria-invalid");
     if (onboardingFeedback) onboardingFeedback.textContent = "";
-    if (file && (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024)) {
-      if (onboardingFeedback) onboardingFeedback.textContent = "La foto debe ser JPG, PNG o WebP y pesar máximo 5 MB.";
+    if (file && !file.type.startsWith("image/")) {
+      if (onboardingFeedback) onboardingFeedback.textContent = "Selecciona un archivo de imagen válido.";
       return;
     }
     if (onboardingSaveButton) {
