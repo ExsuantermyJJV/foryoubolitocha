@@ -787,7 +787,7 @@ function ensureAttachmentPicker() {
   attachmentCancelButton = document.createElement("button");
   attachmentCancelButton.type = "button";
   attachmentCancelButton.className = "chat-attachment-cancel";
-  attachmentCancelButton.textContent = "Cancelar";
+  attachmentCancelButton.textContent = "×";
   attachmentCancelButton.title = "Quitar los archivos seleccionados";
   attachmentCancelButton.setAttribute("aria-label", "Cancelar archivos adjuntos");
   attachmentCancelButton.addEventListener("click", () => {
@@ -821,7 +821,7 @@ function ensureAttachmentPicker() {
     .chat-attach-button{width:40px;height:40px;flex:0 0 40px;border:0;border-radius:50%;background:#f6e5ef;color:#a94f85;font-size:27px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 
     .chat-attach-button:disabled,.chat-view-once-toggle:disabled{opacity:.5;cursor:wait}
-    .chat-attachment-preview{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:8px 0 5px;padding:9px 10px;border:1px solid #efdce8;border-radius:14px;background:#fff8fc;box-shadow:0 3px 12px rgba(112,65,91,.06)}
+    .chat-attachment-preview{position:relative;display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:8px 0 5px;padding:9px 42px 9px 10px;border:1px solid #efdce8;border-radius:14px;background:#fff8fc;box-shadow:0 3px 12px rgba(112,65,91,.06)}
     .chat-attachment-preview[hidden]{display:none!important}
     .chat-attachment-preview-list{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow-x:auto}
     .chat-attachment-preview-item{flex:0 0 54px;width:54px;height:54px;border-radius:10px;overflow:hidden;background:#f0e5ec;border:1px solid #ead4e1}
@@ -831,7 +831,7 @@ function ensureAttachmentPicker() {
     .chat-view-once-toggle{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 11px;border:1px solid #e5c4d7;border-radius:18px;background:#fff;color:#a94f85;font-size:11px;font-weight:750;cursor:pointer;white-space:nowrap}
     .chat-view-once-toggle[hidden]{display:none!important}
     .chat-view-once-toggle.is-active{background:linear-gradient(145deg,#b34f91,#7e3b78);border-color:#8e3e78;color:#fff;box-shadow:0 0 0 2px rgba(179,79,145,.12)}
-    .chat-attachment-cancel{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 11px;border:1px solid #ead3e0;border-radius:18px;background:#fff;color:#98647f;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+    .chat-attachment-cancel{position:absolute;top:6px;right:6px;display:inline-flex;align-items:center;justify-content:center;width:25px;height:25px;min-height:25px;padding:0;border:1px solid #ead3e0;border-radius:50%;background:#fff;color:#98647f;font-size:19px;font-weight:500;line-height:1;cursor:pointer;white-space:nowrap;z-index:2}
     .chat-attachment-cancel:hover{background:#fff0f6;border-color:#d9a9c2;color:#8f3f70}
     .chat-attachment-cancel:active{transform:scale(.97)}
 
@@ -3081,7 +3081,33 @@ function updateJumpToLatestButton() {
 
   if (!jumpToLatestButton || !messagesBox) return;
 
-  jumpToLatestButton.hidden = !isChatScreenVisible() || isNearChatBottom();
+  if (!isChatScreenVisible()) {
+    jumpToLatestButton.hidden = true;
+    return;
+  }
+
+  // Contar mensajes reales que quedan por debajo de la zona visible.
+  // Así el botón no aparece por desplazamientos pequeños de 1–30 mensajes.
+  const messageBubbles = Array.from(
+    messagesBox.querySelectorAll(".chat-bubble")
+  );
+
+  if (!messageBubbles.length) {
+    jumpToLatestButton.hidden = true;
+    return;
+  }
+
+  const viewportBottom = messagesBox.getBoundingClientRect().bottom;
+
+  const newerMessagesBelow = messageBubbles.filter((bubble) => {
+    const rect = bubble.getBoundingClientRect();
+    return rect.top >= viewportBottom;
+  }).length;
+
+  const SHOW_JUMP_AFTER_MESSAGES = 30;
+
+  jumpToLatestButton.hidden =
+    newerMessagesBelow <= SHOW_JUMP_AFTER_MESSAGES;
 
 }
 
