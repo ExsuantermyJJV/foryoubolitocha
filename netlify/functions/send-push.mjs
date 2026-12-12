@@ -1,5 +1,5 @@
 import admin from "firebase-admin";
-import webpush from "web-push";
+import * as webpush from "web-push";
 
 const allowedUsers = {
   "ZdFf6SgJ41gaEpt7Yl9qMBVQrsm1": "8pYAVJvtRXhExidqcs9RjxuLAUk2",
