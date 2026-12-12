@@ -534,12 +534,11 @@ window.addEventListener("rolitas:wallpaper-selected", async event => {
       cacheControl: "private,no-store"
     });
 
-    // La regla de Firestore no admite wallpaperURL. Se elimina cualquier
-    // campo antiguo de URL y solo se persiste la ruta privada de Storage.
+    // Solo se escribe wallpaperPath. No enviar wallpaperURL ni siquiera
+    // como deleteField(): las reglas estrictas pueden rechazar ese campo.
     operation = "guardado de wallpaperPath en Firestore";
     await updateDoc(doc(db, "profiles", user.uid), {
       wallpaperPath,
-      wallpaperURL: deleteField(),
       updatedAt: serverTimestamp()
     });
 
@@ -570,7 +569,6 @@ window.addEventListener("rolitas:wallpaper-clear", async () => {
     invalidatePrivateProfileMediaUrl(`profiles/${user.uid}/wallpaper.jpg`);
     await updateDoc(doc(db, "profiles", user.uid), {
       wallpaperPath: deleteField(),
-      wallpaperURL: deleteField(),
       updatedAt: serverTimestamp()
     });
     window.dispatchEvent(new CustomEvent("rolitas:wallpaper-cleared"));
@@ -1114,8 +1112,6 @@ function ensureReplyComposer() {
     /* Menú de reacciones: limpio, redondeado y fácil de tocar */
     .chat-reaction-picker{position:fixed;z-index:9999;left:8px;top:8px;display:flex;align-items:center;gap:5px;max-width:calc(100vw - 16px);box-sizing:border-box;padding:7px 9px;border:1px solid rgba(173,86,137,.18);border-radius:28px;background:rgba(255,255,255,.98);box-shadow:0 8px 26px rgba(66,35,58,.16);white-space:nowrap;backdrop-filter:blur(10px);animation:rolitasReactionIn .16s ease-out}
     .chat-reaction-picker[hidden]{display:none!important}
-    .chat-reaction-trigger{display:inline-flex!important;align-items:center;justify-content:center;position:absolute;right:7px;top:7px;z-index:20;width:30px;height:30px;min-width:30px;padding:0;border:1px solid rgba(173,86,137,.22);border-radius:50%;background:rgba(255,255,255,.96);color:#91416f;font-size:17px;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(66,35,58,.12);opacity:.88;pointer-events:auto;touch-action:manipulation}
-    .chat-reaction-trigger:hover,.chat-reaction-trigger:focus-visible{opacity:1;transform:scale(1.08);outline:2px solid rgba(173,86,137,.25);outline-offset:2px}
     .chat-reaction-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:transparent;font-size:23px;line-height:1;cursor:pointer;transition:transform .15s ease,background .15s ease}
     .chat-reaction-button:hover{background:#faedf4;transform:translateY(-2px) scale(1.1)}
     .chat-reaction-button:active{transform:scale(.92)}
@@ -4174,9 +4170,8 @@ function renderMessages(docs, { initial = false } = {}) {
 
   if (!messagesBox || !currentUser) return;
 
-  // Cada selector de reacción permanece dentro de su propia burbuja.
-  // La reconciliación conserva las burbujas sin cambios, así que también
-  // conserva sus selectores y listeners entre snapshots de Firestore.
+  // Los selectores se montan en body; retirar los que ya no tienen burbuja.
+  closeReactionPickers();
 
   const screenVisible = isChatScreenVisible();
 
@@ -4535,8 +4530,7 @@ function renderMessages(docs, { initial = false } = {}) {
 
     bubble.append(body, meta);
 
-    // Tocar el mensaje responde. Mantenerlo presionado abre el menú de
-    // reacciones y la opción Responder, evitando que ambos gestos choquen.
+    // Una pulsación breve abre reacciones; Responder queda dentro del menú.
     const replyMessage = () => {
       setReplyTarget({
         messageId: item.id,
@@ -4575,22 +4569,6 @@ function renderMessages(docs, { initial = false } = {}) {
       replyMessage();
     });
     reactionPicker.appendChild(replyButton);
-
-    // Botón visible permanente: permite reaccionar con un toque/clic,
-    // sin depender de gestos de pulsación prolongada del navegador.
-    const reactionTrigger = document.createElement("button");
-    reactionTrigger.type = "button";
-    reactionTrigger.className = "chat-reaction-trigger";
-    reactionTrigger.textContent = "☺";
-    reactionTrigger.title = "Reaccionar al mensaje";
-    reactionTrigger.setAttribute("aria-label", "Abrir reacciones del mensaje");
-    reactionTrigger.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      closeReactionPickers(reactionPicker);
-      placeReactionPicker();
-    });
-    bubble.appendChild(reactionTrigger);
 
     // Portal en body: evita que transform, overflow o escalado del mockup
     // del teléfono alteren el containing block de position:fixed.
@@ -4631,19 +4609,17 @@ function renderMessages(docs, { initial = false } = {}) {
     // La reacción comparte la misma fila de metadatos que la hora y los checks.
     if (reactionList) meta.insertBefore(reactionList, time);
 
-    let longPressTimer = null;
-    let longPressTriggered = false;
+    let pressStartedAt = 0;
     let pointerStartX = 0;
     let pointerStartY = 0;
+    let pressMoved = false;
 
-    // En computador: clic derecho abre reacciones y bloquea el menú
-    // nativo del navegador sobre el contenido del mensaje.
-    // En móvil: mantener pulsado abre el mismo menú.
+    // El selector aparece únicamente al soltar una pulsación breve (menos de 1 s).
+    // No hay iconos/stickers permanentes sobre las burbujas.
     bubble.addEventListener("contextmenu", (event) => {
       if (event.target.closest("button, a, input, textarea")) return;
       event.preventDefault();
       event.stopPropagation();
-      longPressTriggered = true;
       closeReactionPickers(reactionPicker);
       placeReactionPicker();
     });
@@ -4655,44 +4631,39 @@ function renderMessages(docs, { initial = false } = {}) {
     bubble.addEventListener("pointerdown", (event) => {
       if (event.target.closest("button, a, input, textarea")) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
-
-      longPressTriggered = false;
+      pressStartedAt = performance.now();
       pointerStartX = event.clientX;
       pointerStartY = event.clientY;
-      clearTimeout(longPressTimer);
-      longPressTimer = setTimeout(() => {
-        longPressTriggered = true;
-        closeReactionPickers(reactionPicker);
-        placeReactionPicker();
-      }, 550);
+      pressMoved = false;
     });
 
-    const cancelLongPress = () => {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    };
-
     bubble.addEventListener("pointermove", (event) => {
+      if (!pressStartedAt) return;
       if (Math.abs(event.clientX - pointerStartX) > 12 ||
           Math.abs(event.clientY - pointerStartY) > 12) {
-        cancelLongPress();
+        pressMoved = true;
       }
     }, { passive: true });
-    bubble.addEventListener("pointerup", cancelLongPress);
-    bubble.addEventListener("pointercancel", cancelLongPress);
+
+    bubble.addEventListener("pointerup", (event) => {
+      if (!pressStartedAt) return;
+      const pressDuration = performance.now() - pressStartedAt;
+      pressStartedAt = 0;
+      if (pressMoved || pressDuration >= 1000) return;
+      if (event.target.closest("button, a, input, textarea")) return;
+      closeReactionPickers(reactionPicker);
+      placeReactionPicker();
+    });
+
+    bubble.addEventListener("pointercancel", () => {
+      pressStartedAt = 0;
+      pressMoved = false;
+    });
 
     bubble.addEventListener("click", (event) => {
       if (event.target.closest("button, a, input, textarea")) return;
-      if (longPressTriggered) {
-        longPressTriggered = false;
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      // Un toque/clic sobre el texto abre el selector. Responder queda
-      // como acción explícita dentro del propio menú.
-      closeReactionPickers(reactionPicker);
-      placeReactionPicker();
+      // El gesto pointerup controla el selector para distinguir pulsaciones breves.
+      event.preventDefault();
     });
     const timestamp = getTimestampMillis(data.createdAt);
 
