@@ -252,15 +252,137 @@ async function getPushDeviceId(endpoint) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+async function saveRolitasPushSubscription(user, subscription) {
+  if (!user || !isAllowedChatUser(user)) {
+    throw new Error("Inicia sesión con una cuenta autorizada para activar las notificaciones.");
+  }
+
+  const deviceId = await getPushDeviceId(subscription.endpoint);
+  await setDoc(
+    doc(db, "pushSubscriptions", user.uid, "devices", deviceId),
+    {
+      subscription: subscription.toJSON(),
+      updatedAt: serverTimestamp(),
+      userAgent: navigator.userAgent.slice(0, 300)
+    },
+    { merge: true }
+  );
+
+  return deviceId;
+}
+
+function setRolitasPushBannerState({ visible, message = "", success = false, busy = false } = {}) {
+  const banner = document.getElementById("rolitas-push-banner");
+  const feedback = document.querySelector(".rolitas-push-feedback");
+  const button = document.getElementById("rolitas-push-enable");
+
+  if (banner) banner.hidden = !visible;
+  if (feedback) {
+    feedback.textContent = message;
+    feedback.classList.toggle("is-success", success);
+    feedback.classList.toggle("is-error", Boolean(message) && !success);
+  }
+  if (button) {
+    button.disabled = busy;
+    button.innerHTML = busy
+      ? '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Activando...'
+      : '<i class="fa-solid fa-bell" aria-hidden="true"></i> Activar notificaciones';
+  }
+}
+
+async function refreshRolitasPushStatus() {
+  const user = currentUser;
+  if (!user || !isAllowedChatUser(user)) {
+    setRolitasPushBannerState({ visible: false });
+    window.rolitasWebPushReady = false;
+    return;
+  }
+
+  setRolitasPushBannerState({
+    visible: true,
+    message: "Comprueba si este dispositivo está registrado..."
+  });
+
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) ||
+      typeof Notification === "undefined" || !window.isSecureContext) {
+    setRolitasPushBannerState({
+      visible: true,
+      message: "Este navegador o conexión no admite notificaciones push. Abre Nuestras Rolitas en un navegador compatible mediante HTTPS."
+    });
+    window.rolitasWebPushReady = false;
+    return;
+  }
+
+  if (Notification.permission !== "granted") {
+    window.rolitasWebPushReady = false;
+    setRolitasPushBannerState({
+      visible: true,
+      message: Notification.permission === "denied"
+        ? "Las notificaciones están bloqueadas en el navegador. Pulsa el icono junto a la dirección del sitio, entra en Configuración del sitio y cambia Notificaciones a Permitir."
+        : "Activa las notificaciones en este dispositivo para recibir mensajes aunque no tengas abierto el chat."
+    });
+    return;
+  }
+
+  try {
+    const registration = await navigator.serviceWorker.register("/service-worker.js");
+    await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+
+    if (currentUser?.uid !== user.uid) return;
+
+    if (!subscription) {
+      window.rolitasWebPushReady = false;
+      setRolitasPushBannerState({
+        visible: true,
+        message: "El permiso está concedido, pero este dispositivo todavía no tiene una suscripción push. Pulsa el botón para registrarlo."
+      });
+      return;
+    }
+
+    // Si el navegador ya tenía una suscripción, asegura que también exista en Firebase.
+    await saveRolitasPushSubscription(user, subscription);
+    if (currentUser?.uid !== user.uid) return;
+
+    window.rolitasWebPushReady = true;
+    setRolitasPushBannerState({
+      visible: false,
+      message: "Este dispositivo ya está registrado.",
+      success: true
+    });
+  } catch (error) {
+    console.error("No se pudo comprobar el registro de notificaciones:", error);
+    window.rolitasWebPushReady = false;
+    setRolitasPushBannerState({
+      visible: true,
+      message: "No pudimos verificar el registro en Firebase. Revisa tu conexión e inténtalo nuevamente."
+    });
+  }
+}
+
 async function enableRolitasPush() {
-  if (!currentUser || !isAllowedChatUser(currentUser)) {
+  const user = currentUser;
+  if (!user || !isAllowedChatUser(user)) {
     throw new Error("Inicia sesión con una cuenta autorizada para activar las notificaciones.");
   }
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
     throw new Error("Este navegador no admite notificaciones push.");
   }
-  if (!window.isSecureContext || Notification.permission !== "granted") {
-    throw new Error("Se necesita permiso de notificaciones y una conexión HTTPS.");
+  if (!window.isSecureContext || typeof Notification === "undefined") {
+    throw new Error("Las notificaciones necesitan un navegador compatible y una conexión HTTPS.");
+  }
+
+  let permission = Notification.permission;
+  if (permission === "default") {
+    // Esta función se inicia directamente desde el clic del usuario.
+    permission = await Notification.requestPermission();
+  }
+
+  if (permission !== "granted") {
+    if (permission === "denied") {
+      throw new Error("Bloqueaste las notificaciones. En la configuración del sitio, cambia Notificaciones a Permitir y vuelve a pulsar el botón.");
+    }
+    throw new Error("No concediste el permiso. Puedes volver a intentarlo cuando quieras.");
   }
 
   const registration = await navigator.serviceWorker.register("/service-worker.js");
@@ -274,32 +396,121 @@ async function enableRolitasPush() {
     });
   }
 
-  const deviceId = await getPushDeviceId(subscription.endpoint);
-  await setDoc(
-    doc(db, "pushSubscriptions", currentUser.uid, "devices", deviceId),
-    {
-      subscription: subscription.toJSON(),
-      updatedAt: serverTimestamp(),
-      userAgent: navigator.userAgent.slice(0, 300)
-    },
-    { merge: true }
-  );
+  // La alerta solo desaparece después de guardar correctamente este dispositivo en Firestore.
+  await saveRolitasPushSubscription(user, subscription);
+
+  if (currentUser?.uid !== user.uid) {
+    throw new Error("La sesión cambió durante la activación. Vuelve a intentarlo.");
+  }
 
   window.rolitasWebPushReady = true;
+  setRolitasPushBannerState({
+    visible: false,
+    message: "¡Listo! Este dispositivo quedó registrado.",
+    success: true
+  });
   window.dispatchEvent(new CustomEvent("rolitas:push-ready"));
   return true;
 }
 
-window.addEventListener("rolitas:enable-push", async () => {
-  const feedback = document.querySelector(".rolitas-push-feedback");
+async function handleEnableRolitasPush() {
+  const button = document.getElementById("rolitas-push-enable");
+  setRolitasPushBannerState({
+    visible: true,
+    message: "Estamos activando las notificaciones...",
+    busy: true
+  });
+
   try {
     await enableRolitasPush();
-    if (feedback) feedback.textContent = "¡Listo! Este dispositivo ya puede recibir mensajes aunque cierres la página.";
   } catch (error) {
     console.error("No se pudo activar Web Push:", error);
-    if (feedback) feedback.textContent = error.message || "No se pudieron activar las notificaciones push.";
+    setRolitasPushBannerState({
+      visible: true,
+      message: error?.message || "No se pudieron activar las notificaciones."
+    });
+  } finally {
+    if (button) button.disabled = false;
   }
-});
+}
+
+document.getElementById("rolitas-push-enable")?.addEventListener("click", handleEnableRolitasPush);
+
+// Mantiene compatibilidad con el evento que ya utilizaba el proyecto.
+window.addEventListener("rolitas:enable-push", handleEnableRolitasPush);
+
+function installRolitasPushBannerStyles() {
+  if (document.getElementById("rolitas-push-banner-styles")) return;
+
+  const style = document.createElement("style");
+  style.id = "rolitas-push-banner-styles";
+  style.textContent = `
+    #rolitas-push-banner {
+      display:flex;
+      align-items:flex-start;
+      gap:11px;
+      margin:10px 10px 12px;
+      padding:12px;
+      border:1px solid rgba(194,126,165,.35);
+      border-radius:15px;
+      background:linear-gradient(135deg,#fff8fc 0%,#f9edf5 100%);
+      color:#493747;
+      box-shadow:0 4px 14px rgba(100,54,82,.07);
+      box-sizing:border-box;
+    }
+    #rolitas-push-banner[hidden] { display:none !important; }
+    #rolitas-push-banner .rolitas-push-icon {
+      display:grid;
+      place-items:center;
+      flex:0 0 34px;
+      width:34px;
+      height:34px;
+      border-radius:11px;
+      background:#f0d8e7;
+      color:#a34e7e;
+      font-size:15px;
+    }
+    #rolitas-push-banner .rolitas-push-content { flex:1; min-width:0; }
+    #rolitas-push-banner strong {
+      display:block;
+      margin:0 0 4px;
+      color:#57394d;
+      font-size:12px;
+      font-weight:800;
+    }
+    #rolitas-push-banner p {
+      margin:0;
+      color:#806a7b;
+      font-size:10px;
+      line-height:1.45;
+      overflow-wrap:anywhere;
+    }
+    #rolitas-push-banner .rolitas-push-feedback.is-error { color:#a34b55; }
+    #rolitas-push-banner .rolitas-push-feedback.is-success { color:#287a55; }
+    #rolitas-push-enable {
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      gap:7px;
+      min-height:34px;
+      margin-top:9px;
+      padding:0 12px;
+      border:0;
+      border-radius:10px;
+      background:linear-gradient(135deg,#c96da3,#a44d87);
+      color:#fff;
+      font-size:10px;
+      font-weight:800;
+      cursor:pointer;
+    }
+    #rolitas-push-enable:disabled { opacity:.65; cursor:wait; }
+    @media(prefers-reduced-motion:reduce) {
+      #rolitas-push-enable { transition:none; }
+    }
+  `;
+  document.head.appendChild(style);
+}
+installRolitasPushBannerStyles();
 
 
 /* ==========================================
@@ -5031,6 +5242,8 @@ async function startAuthSession() {
   if (user) {
 
     showChat();
+
+    refreshRolitasPushStatus();
 
     startProfileSync(user);
 
