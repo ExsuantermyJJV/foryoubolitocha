@@ -178,6 +178,47 @@ window.rolitasFirebase = Object.freeze({
 
 const storage = getStorage(app);
 
+// Descarga privada: Firestore guarda solo la ruta, nunca una URL con token.
+const privateMediaUrlCache = new Map();
+const privateMediaPromiseCache = new Map();
+
+async function getPrivateChatMediaUrl(storagePath) {
+  if (!currentUser || !isAllowedChatUser(currentUser)) {
+    throw new Error("Debes iniciar sesión con una cuenta autorizada.");
+  }
+  if (typeof storagePath !== "string" ||
+      !storagePath.startsWith("chat-media/")) {
+    throw new Error("La ruta del archivo no es válida.");
+  }
+
+  const cached = privateMediaUrlCache.get(storagePath);
+  if (cached) return cached;
+
+  let pending = privateMediaPromiseCache.get(storagePath);
+  if (!pending) {
+    pending = (async () => {
+      const fileRef = storageRef(storage, storagePath);
+      const bytes = await getBytes(fileRef);
+      const objectUrl = URL.createObjectURL(new Blob([bytes]));
+      privateMediaUrlCache.set(storagePath, objectUrl);
+      return objectUrl;
+    })();
+    privateMediaPromiseCache.set(storagePath, pending);
+  }
+
+  try {
+    return await pending;
+  } finally {
+    privateMediaPromiseCache.delete(storagePath);
+  }
+}
+
+function clearPrivateChatMediaCache() {
+  for (const objectUrl of privateMediaUrlCache.values()) URL.revokeObjectURL(objectUrl);
+  privateMediaUrlCache.clear();
+  privateMediaPromiseCache.clear();
+}
+
 /* Fondo de pantalla sincronizado por usuario.
    La URL persistente se guarda en profiles/{uid}. */
 window.addEventListener("rolitas:wallpaper-selected", async event => {
@@ -1552,13 +1593,21 @@ function ensureViewOnceViewer() {
   mediaHost.className = "rolitas-view-once-media-host";
 
   const closeViewer = () => {
-    const media = mediaHost.querySelector("video");
-    if (media) {
-      media.pause();
-      media.removeAttribute("src");
-      media.load();
+    const media = mediaHost.querySelector("video, img");
+    const activeObjectUrl = media?.src || "";
+    const video = mediaHost.querySelector("video");
+    if (video) {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
     }
     mediaHost.replaceChildren();
+    if (activeObjectUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(activeObjectUrl);
+      for (const [path, cachedUrl] of privateMediaUrlCache.entries()) {
+        if (cachedUrl === activeObjectUrl) privateMediaUrlCache.delete(path);
+      }
+    }
     viewOnceOverlay.hidden = true;
     document.body.classList.remove("rolitas-view-once-open");
   };
@@ -1693,8 +1742,8 @@ async function consumeViewOnceMessage(messageId, attachment, senderUid) {
       data.senderUid !== senderUid ||
       data.senderUid === currentUser.uid ||
       storedAttachment.viewOnce !== true ||
-      !storedAttachment.url ||
-      storedAttachment.url !== attachment.url
+      !storedAttachment.storagePath ||
+      storedAttachment.storagePath !== attachment.storagePath
     ) return false;
 
     const viewedBy = storedAttachment.viewedBy || {};
@@ -1711,7 +1760,7 @@ async function consumeViewOnceMessage(messageId, attachment, senderUid) {
 }
 
 async function openViewOnceAttachment(messageId, attachment, senderUid) {
-  if (!attachment?.url || !currentUser || !messageId) return;
+  if (!attachment?.storagePath || !currentUser || !messageId) return;
 
   const isSender = senderUid === currentUser.uid;
   const alreadyViewed = Boolean(attachment.viewedBy?.[currentUser.uid]);
@@ -1742,8 +1791,10 @@ async function openViewOnceAttachment(messageId, attachment, senderUid) {
       }
     }
 
+    // Descargar con la sesión autenticada y las reglas privadas de Storage.
+    const privateUrl = await getPrivateChatMediaUrl(attachment.storagePath);
     ensureViewOnceViewer()._show({
-      url: attachment.url,
+      url: privateUrl,
       type: attachment.contentType || "",
       name: attachment.name || "Contenido"
     });
@@ -1768,132 +1819,125 @@ async function openViewOnceAttachment(messageId, attachment, senderUid) {
 }
 
 function createAttachmentElement(attachment, messageId, senderUid) {
-
   const wrapper = document.createElement("div");
-
   wrapper.className = "chat-attachment";
 
-  const url = attachment?.url || "";
-
+  const storagePath = attachment?.storagePath || "";
   const type = attachment?.contentType || "";
-
   const name = attachment?.name || "Archivo adjunto";
-
   const isImageOrVideo = type.startsWith("image/") || type.startsWith("video/");
 
-  if (attachment?.viewOnce && isImageOrVideo) {
-    // Carga los estilos de la tarjeta desde el primer render del mensaje.
-    // Antes solo se inyectaban al abrir el visor, por eso la tarjeta aparecía
-    // sin flexbox y el icono, título y estado quedaban pegados en una línea.
-    ensureViewOnceViewer();
+  // Los mensajes antiguos que solo guardan una URL/token requieren migración.
+  if (!storagePath || !storagePath.startsWith("chat-media/")) {
+    const unavailable = document.createElement("span");
+    unavailable.className = "chat-attachment-name";
+    unavailable.textContent = "Archivo antiguo: requiere migración privada.";
+    wrapper.appendChild(unavailable);
+    return wrapper;
+  }
 
+  if (attachment?.viewOnce && isImageOrVideo) {
+    ensureViewOnceViewer();
     const isSender = senderUid === currentUser?.uid;
     const viewed = Boolean(attachment.viewedBy?.[currentUser?.uid]);
     const card = document.createElement("button");
     card.type = "button";
     card.className = "chat-view-once-card";
     card.disabled = !isSender && viewed;
+
     const icon = document.createElement("span");
     icon.className = "chat-view-once-icon";
     icon.textContent = "1";
+
     const copy = document.createElement("span");
     copy.className = "chat-view-once-copy";
+
     const heading = document.createElement("strong");
-    heading.textContent = type.startsWith("video/") ? "Video · Ver una vez" : "Foto · Ver una vez";
+    heading.textContent = type.startsWith("video/")
+      ? "Video · Ver una vez"
+      : "Foto · Ver una vez";
+
     const sub = document.createElement("small");
     sub.textContent = viewed && !isSender
       ? "Ya abriste este contenido"
       : isSender
         ? (Object.keys(attachment.viewedBy || {}).length ? "Abierta" : "Enviada · Ver contenido")
         : "Pulsa para abrir · Solo una vez";
+
     copy.append(heading, sub);
     card.append(icon, copy);
     if (!viewed || isSender) {
-      card.addEventListener("click", () => openViewOnceAttachment(messageId, attachment, senderUid));
+      card.addEventListener("click", () =>
+        openViewOnceAttachment(messageId, attachment, senderUid)
+      );
     }
     wrapper.appendChild(card);
-
-  } else if (url && type.startsWith("image/")) {
-
-    const image = document.createElement("img");
-
-    image.src = url;
-
-    image.alt = name;
-
-    image.loading = "lazy";
-
-    image.tabIndex = 0;
-
-    image.setAttribute("role", "button");
-
-    image.setAttribute("aria-label", `Ampliar imagen: ${name}`);
-
-    const openImage = () => ensureImageViewer()._showImage(url, name);
-
-    image.addEventListener("click", openImage);
-
-    image.addEventListener("keydown", (event) => {
-
-      if (event.key === "Enter" || event.key === " ") {
-
-        event.preventDefault();
-
-        openImage();
-
-      }
-
-    });
-
-    wrapper.appendChild(image);
-
-  } else if (url && type.startsWith("video/")) {
-
-    const video = document.createElement("video");
-
-    video.src = url;
-
-    video.controls = true;
-
-    video.preload = "metadata";
-
-    video.playsInline = true;
-
-    wrapper.appendChild(video);
-
-  } else {
-
-    const fileRow = document.createElement("div");
-
-    fileRow.className = "chat-attachment-file";
-
-    const link = document.createElement("a");
-
-    link.href = url || "#";
-
-    link.target = "_blank";
-
-    link.rel = "noopener noreferrer";
-
-    link.textContent = `📎 ${name}`;
-
-    if (!url) link.removeAttribute("href");
-
-    const details = document.createElement("span");
-
-    details.className = "chat-attachment-name";
-
-    details.textContent = formatFileSize(Number(attachment?.size || 0));
-
-    fileRow.append(link, details);
-
-    wrapper.appendChild(fileRow);
-
+    return wrapper;
   }
 
-  return wrapper;
+  const loading = document.createElement("span");
+  loading.className = "chat-attachment-name";
+  loading.textContent = "Cargando archivo privado…";
+  wrapper.appendChild(loading);
 
+  getPrivateChatMediaUrl(storagePath).then(privateUrl => {
+    if (!wrapper.isConnected) return;
+    wrapper.replaceChildren();
+
+    if (type.startsWith("image/")) {
+      const image = document.createElement("img");
+      image.src = privateUrl;
+      image.alt = name;
+      image.loading = "lazy";
+      image.tabIndex = 0;
+      image.setAttribute("role", "button");
+      image.setAttribute("aria-label", `Ampliar imagen: ${name}`);
+      const openImage = () => ensureImageViewer()._showImage(privateUrl, name);
+      image.addEventListener("click", openImage);
+      image.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openImage();
+        }
+      });
+      wrapper.appendChild(image);
+
+    } else if (type.startsWith("video/")) {
+      const video = document.createElement("video");
+      video.src = privateUrl;
+      video.controls = true;
+      video.preload = "metadata";
+      video.playsInline = true;
+      video.setAttribute("controlsList", "nodownload");
+      wrapper.appendChild(video);
+
+    } else {
+      const fileRow = document.createElement("div");
+      fileRow.className = "chat-attachment-file";
+      const link = document.createElement("a");
+      link.href = privateUrl;
+      link.download = name;
+      link.textContent = `📎 ${name}`;
+      const details = document.createElement("span");
+      details.className = "chat-attachment-name";
+      details.textContent = formatFileSize(Number(attachment?.size || 0));
+      fileRow.append(link, details);
+      wrapper.appendChild(fileRow);
+    }
+  }).catch(error => {
+    console.error("No se pudo descargar el archivo privado:", error);
+    if (!wrapper.isConnected) return;
+    const unavailable = document.createElement("span");
+    unavailable.className = "chat-attachment-name";
+    unavailable.textContent = error?.code === "storage/unauthorized"
+      ? "No tienes permiso para ver este archivo."
+      : "No se pudo cargar el archivo. Comprueba tu conexión.";
+    wrapper.replaceChildren(unavailable);
+  });
+
+  return wrapper;
 }
+
 
 /* ==========================================
 
@@ -5363,8 +5407,6 @@ sendForm?.addEventListener("submit", async (event) => {
 
       await uploadBytes(fileRef, file, metadata);
 
-      const downloadURL = await getDownloadURL(fileRef);
-
       const attachmentMessageData = {
 
         text: index === 0 ? text : "",
@@ -5382,8 +5424,6 @@ sendForm?.addEventListener("submit", async (event) => {
           contentType: file.type || "application/octet-stream",
 
           size: file.size,
-
-          url: downloadURL,
 
           storagePath: path,
 
@@ -5507,6 +5547,8 @@ async function startAuthSession() {
   }
 
   onAuthStateChanged(auth, async (user) => {
+  if (!user) clearPrivateChatMediaCache();
+
 
   stopPresenceTracking();
   stopProfileSync();

@@ -2159,3 +2159,155 @@ body.rolitas-photo-viewer-open {
     transition: none !important;
   }
 }
+
+
+
+/* ==========================================================
+   RESPONSIVE REAL DEL CELULAR VIRTUAL
+   Escala el chat según el ancho REAL de su contenedor,
+   no según el ancho de la ventana del navegador.
+   Solo afecta el chat que vive dentro del teléfono virtual.
+   ========================================================== */
+
+.second-phone-stage .firebase-chat {
+  container-type: inline-size;
+  container-name: rolitas-chat;
+}
+
+/* En el teléfono virtual hay más espacio del que contemplaban
+   los antiguos breakpoints de 600px. Aprovecharlo sin escalar
+   ni deformar el teléfono completo. */
+@container rolitas-chat (min-width: 360px) {
+  .second-phone-stage .firebase-chat {
+    padding: clamp(13px, 3cqi, 19px);
+    border-radius: 21px;
+  }
+
+  .second-phone-stage .firebase-chat-heading {
+    gap: 14px;
+    padding-bottom: 15px;
+  }
+
+  .second-phone-stage .firebase-chat-heading strong {
+    font-size: 16px;
+    letter-spacing: -0.2px;
+  }
+
+  .second-phone-stage .firebase-chat-heading small {
+    font-size: 13px;
+  }
+
+  .second-phone-stage .chat-logout {
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 12px;
+  }
+
+  .second-phone-stage .chat-room {
+    padding-top: 12px;
+  }
+
+  .second-phone-stage .chat-room-heading {
+    padding: 7px 2px 13px;
+    font-size: 12px;
+  }
+
+  .second-phone-stage .chat-messages {
+    gap: 14px;
+    padding: 14px 5px 17px;
+  }
+
+  .second-phone-stage .chat-bubble {
+    max-width: 88%;
+    padding: 13px 15px 10px;
+    border-radius: 18px;
+  }
+
+  .second-phone-stage .chat-bubble-text {
+    font-size: 16px;
+    line-height: 1.55;
+    letter-spacing: 0;
+  }
+
+  .second-phone-stage .chat-bubble-meta {
+    gap: 8px;
+    margin-top: 9px;
+    padding-top: 7px;
+    font-size: 11px;
+  }
+
+  .second-phone-stage .chat-bubble-meta time {
+    font-size: 11px;
+  }
+
+  .second-phone-stage .chat-send-form {
+    gap: 10px;
+    padding-top: 13px;
+  }
+
+  .second-phone-stage .chat-send-form input[type="text"],
+  .second-phone-stage #chat-message-input {
+    height: 48px;
+    padding-inline: 17px;
+    font-size: 16px !important;
+  }
+
+  .second-phone-stage .chat-send-form button,
+  .second-phone-stage .chat-attachment-button {
+    flex-basis: 46px;
+    width: 46px;
+    height: 46px;
+    font-size: 17px;
+  }
+
+  .second-phone-stage #chat-gate h3,
+  .second-phone-stage .chat-login h3 {
+    font-size: 23px;
+  }
+
+  .second-phone-stage #chat-gate p,
+  .second-phone-stage .chat-login p {
+    font-size: 14px;
+  }
+
+  .second-phone-stage #chat-gate button,
+  .second-phone-stage .chat-login button {
+    min-height: 46px;
+    font-size: 14px;
+  }
+
+  .second-phone-stage .chat-login label {
+    font-size: 13px;
+  }
+
+  .second-phone-stage .chat-login input {
+    min-height: 46px;
+    font-size: 16px;
+  }
+}
+
+/* Pantallas extremadamente estrechas: conservar legibilidad
+   sin provocar que los botones o el campo se salgan. */
+@container rolitas-chat (max-width: 359px) {
+  .second-phone-stage .chat-bubble-text {
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .second-phone-stage .chat-bubble-meta,
+  .second-phone-stage .chat-bubble-meta time {
+    font-size: 10px;
+  }
+
+  .second-phone-stage .chat-send-form input[type="text"],
+  .second-phone-stage #chat-message-input {
+    font-size: 16px !important;
+  }
+
+  .second-phone-stage .chat-send-form button,
+  .second-phone-stage .chat-attachment-button {
+    flex-basis: 42px;
+    width: 42px;
+    height: 42px;
+  }
+}
