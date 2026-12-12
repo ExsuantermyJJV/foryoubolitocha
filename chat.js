@@ -797,6 +797,8 @@ const profileForm = document.getElementById("rolitas-profile-form");
 const profileNameInput = document.getElementById("rolitas-profile-name");
 const profilePhotoInput = document.getElementById("rolitas-profile-photo");
 const profileSettingsAvatar = document.getElementById("profile-settings-avatar");
+// Ocultar la imagen estática hasta resolver el perfil autenticado en Firebase.
+if (profileSettingsAvatar) profileSettingsAvatar.style.visibility = "hidden";
 const profileSaveButton = document.getElementById("rolitas-profile-save");
 const profileFeedback = document.getElementById("rolitas-profile-feedback");
 const profileOnboarding = document.getElementById("rolitas-profile-onboarding");
@@ -2212,6 +2214,30 @@ let selectedProfilePhoto = null;
 let removeProfilePhoto = false;
 const DEFAULT_PROFILE_PHOTO = "img/foto.jpg";
 
+// Evita mostrar foto.jpg durante la descarga del avatar privado después de F5.
+// El token evita que una descarga antigua sobrescriba una actualización reciente.
+function setProfileImageWhenReady(img, url, fallbackUrl = DEFAULT_PROFILE_PHOTO) {
+  if (!img) return;
+  const token = String((Number(img.dataset.profileImageToken) || 0) + 1);
+  img.dataset.profileImageToken = token;
+  img.style.visibility = "hidden";
+
+  const reveal = () => {
+    if (img.dataset.profileImageToken === token) img.style.visibility = "visible";
+  };
+  const useFallback = () => {
+    if (img.dataset.profileImageToken !== token) return;
+    img.onload = reveal;
+    img.onerror = reveal;
+    img.src = fallbackUrl;
+  };
+
+  img.onload = reveal;
+  img.onerror = useFallback;
+  img.src = url || fallbackUrl;
+  if (img.complete && img.naturalWidth > 0) reveal();
+}
+
 function installChatProfileStyles() {
   if (document.getElementById("rolitas-chat-profile-styles")) return;
   const style = document.createElement("style");
@@ -2439,21 +2465,25 @@ function setupProfileSettingsEditor() {
 async function setProfilePhotoPreview(photoPathOrLocalUrl) {
   const editorPreview = document.getElementById("rolitas-edit-photo-preview-image");
   const targets = [profileSettingsAvatar, editorPreview].filter(Boolean);
+
   if (!photoPathOrLocalUrl) {
-    for (const img of targets) img.src = DEFAULT_PROFILE_PHOTO;
+    for (const img of targets) setProfileImageWhenReady(img, DEFAULT_PROFILE_PHOTO);
     return;
   }
+
   if (/^(blob:|data:|https?:)/i.test(photoPathOrLocalUrl)) {
-    // Solo para previsualización local o imagen predeterminada; no se persiste.
-    for (const img of targets) img.src = photoPathOrLocalUrl;
+    for (const img of targets) setProfileImageWhenReady(img, photoPathOrLocalUrl);
     return;
   }
+
+  // No mostrar foto.jpg mientras se descarga la foto privada desde Storage.
+  for (const img of targets) img.style.visibility = "hidden";
   try {
     const privateUrl = await getPrivateProfileMediaUrl(photoPathOrLocalUrl);
-    for (const img of targets) img.src = privateUrl;
+    for (const img of targets) setProfileImageWhenReady(img, privateUrl);
   } catch (error) {
     console.error("No se pudo cargar el avatar privado:", error);
-    for (const img of targets) img.src = DEFAULT_PROFILE_PHOTO;
+    for (const img of targets) setProfileImageWhenReady(img, DEFAULT_PROFILE_PHOTO);
   }
 }
 
@@ -2710,12 +2740,27 @@ function renderChatPeerProfile() {
   installChatProfileStyles();
   if (peerName) peerName.textContent = getPeerVisibleName();
   if (peerAvatar) {
-    peerAvatar.src = DEFAULT_PROFILE_PHOTO;
     const peerPhotoPath = peerProfile?.photoPath;
-    if (peerPhotoPath) getPrivateProfileMediaUrl(peerPhotoPath)
-      .then(url => { if (peerAvatar.isConnected && peerProfile?.photoPath === peerPhotoPath) peerAvatar.src = url; })
-      .catch(error => console.error("No se pudo cargar el avatar privado:", error));
     peerAvatar.alt = peerProfile?.displayName ? `Foto de ${peerProfile.displayName}` : "Foto de perfil";
+
+    if (!peerPhotoPath) {
+      setProfileImageWhenReady(peerAvatar, DEFAULT_PROFILE_PHOTO);
+    } else {
+      // Ocultar el fallback hasta que esté lista la foto privada del contacto.
+      peerAvatar.style.visibility = "hidden";
+      getPrivateProfileMediaUrl(peerPhotoPath)
+        .then(url => {
+          if (peerAvatar.isConnected && peerProfile?.photoPath === peerPhotoPath) {
+            setProfileImageWhenReady(peerAvatar, url);
+          }
+        })
+        .catch(error => {
+          console.error("No se pudo cargar el avatar privado:", error);
+          if (peerAvatar.isConnected && peerProfile?.photoPath === peerPhotoPath) {
+            setProfileImageWhenReady(peerAvatar, DEFAULT_PROFILE_PHOTO);
+          }
+        });
+    }
   }
 }
 
