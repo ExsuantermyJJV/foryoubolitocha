@@ -1674,10 +1674,14 @@ async function notifyPeerAboutMessage(messageData, messageId) {
       return;
     }
 
-    console.info("[PUSH OK]", {
-      status: response.status,
-      messageId
-    });
+    console.info("[PUSH RESULTADO COMPLETO]", {
+  status: response.status,
+  messageId,
+  sent: result.sent,
+  failed: result.failed,
+  message: result.message,
+  respuestaServidor: result
+});
 
   } catch (error) {
     // Un fallo de push nunca debe impedir el envío ni la visualización
