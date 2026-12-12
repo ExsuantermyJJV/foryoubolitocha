@@ -315,13 +315,10 @@ async function getRolitasPushRegistration() {
 
 async function createOrRefreshRolitasSubscription(registration, user) {
   const expectedKey = urlBase64ToUint8Array(ROLITAS_VAPID_PUBLIC_KEY);
-  const migrationKey = "rolitas-vapid-subscription-migrated-v3";
   let subscription = await registration.pushManager.getSubscription();
 
-  // Fuerza una renovación única después del cambio de claves VAPID.
-  // Así no se reutiliza una suscripción creada con la clave pública anterior.
-  const migrationDone = localStorage.getItem(migrationKey) === "1";
-  if (subscription && !migrationDone) {
+  // Compara la clave real de la suscripción; no dependemos de marcas locales.
+  if (subscription && !sameApplicationServerKey(subscription, expectedKey)) {
     await subscription.unsubscribe();
     subscription = null;
   }
@@ -333,8 +330,11 @@ async function createOrRefreshRolitasSubscription(registration, user) {
     });
   }
 
+  if (!sameApplicationServerKey(subscription, expectedKey)) {
+    throw new Error("El navegador creó una suscripción con una clave VAPID diferente. Vuelve a intentarlo.");
+  }
+
   await saveRolitasPushSubscription(user, subscription);
-  localStorage.setItem(migrationKey, "1");
   return subscription;
 }
 
@@ -391,13 +391,14 @@ async function refreshRolitasPushStatus() {
     if (currentUser?.uid !== user.uid) return;
 
     const subscription = await registration.pushManager.getSubscription();
-    const migrationDone = localStorage.getItem("rolitas-vapid-subscription-migrated-v3") === "1";
+    const expectedKey = urlBase64ToUint8Array(ROLITAS_VAPID_PUBLIC_KEY);
+    const subscriptionMatchesKey = sameApplicationServerKey(subscription, expectedKey);
 
-    if (!subscription || !migrationDone) {
+    if (!subscription || !subscriptionMatchesKey) {
       setRolitasPushBannerState({
         visible: true,
-        buttonText: "Registrar este dispositivo",
-        description: "El permiso está concedido. Pulsa para actualizar el registro de este dispositivo."
+        buttonText: "Actualizar registro",
+        description: "El permiso está concedido, pero este dispositivo necesita renovar su suscripción de notificaciones."
       });
       return;
     }
@@ -2379,28 +2380,43 @@ function ensurePeerProfileModal() {
     if (event.key === "Escape" && !modal.hidden) close();
   });
 
-  const save = () => {
+  const save = async () => {
     const key = getPeerNicknameStorageKey();
-    if (!key) return;
+    if (!key || !currentUser || !isAllowedChatUser(currentUser)) return;
     const input = document.getElementById("rolitas-peer-nickname-input");
     const feedback = document.getElementById("rolitas-peer-nickname-feedback");
+    const saveButton = document.getElementById("rolitas-peer-nickname-save");
     const value = String(input?.value || "").trim().replace(/\s+/g, " ");
+
+    if (saveButton) saveButton.disabled = true;
+    if (feedback) feedback.textContent = "Guardando apodo...";
+
     try {
-      if (value) {
-        localStorage.setItem(key, value);
-        peerNickname = value;
-      } else {
-        localStorage.removeItem(key);
-        peerNickname = "";
+      // El apodo es privado del usuario actual y se guarda en su propio perfil.
+      await setDoc(doc(db, "profiles", currentUser.uid), {
+        uid: currentUser.uid,
+        peerNickname: value,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+
+      try {
+        if (value) localStorage.setItem(key, value);
+        else localStorage.removeItem(key);
+      } catch (storageError) {
+        console.warn("No se pudo actualizar la copia local del apodo:", storageError);
       }
+
+      peerNickname = value;
       renderChatPeerProfile();
       if (feedback) feedback.textContent = value
-        ? "Apodo guardado solo para ti."
+        ? "Apodo guardado en tu perfil."
         : "Se mostrará el nombre original del perfil.";
       window.setTimeout(close, 450);
     } catch (error) {
-      console.error("No se pudo guardar el apodo local:", error);
-      if (feedback) feedback.textContent = "No se pudo guardar en este dispositivo.";
+      console.error("No se pudo guardar el apodo en Firebase:", error);
+      if (feedback) feedback.textContent = error?.message || "No se pudo guardar el apodo. Revisa las reglas de Firestore.";
+    } finally {
+      if (saveButton) saveButton.disabled = false;
     }
   };
 
@@ -2509,7 +2525,29 @@ function startProfileSync(user) {
   const otherUid = Object.keys(CHAT_ALLOWED_USERS).find(uid => uid !== user.uid);
   peerNickname = loadPeerNickname();
   stopOwnProfileListener = onSnapshot(doc(db, "profiles", user.uid), snapshot => {
+    // Evita mostrar onboarding por un resultado vacío que solo viene de caché.
+    if (!snapshot.exists() && snapshot.metadata?.fromCache) {
+      if (room) room.hidden = true;
+      if (profileOnboarding) profileOnboarding.hidden = true;
+      showStatus("Cargando tu perfil...");
+      return;
+    }
+
     ownProfile = snapshot.exists() ? snapshot.data() : null;
+
+    if (typeof ownProfile?.peerNickname === "string") {
+      peerNickname = ownProfile.peerNickname;
+    } else if (ownProfile?.displayName && peerNickname) {
+      // Migra al perfil de nube los apodos guardados en versiones anteriores.
+      setDoc(doc(db, "profiles", user.uid), {
+        uid: user.uid,
+        peerNickname,
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch(error => {
+        console.warn("No se pudo migrar el apodo local al perfil:", error);
+      });
+    }
+
     const profileReady = Boolean(ownProfile?.displayName);
     if (room) room.hidden = !profileReady;
     if (profileOnboarding) profileOnboarding.hidden = profileReady;
