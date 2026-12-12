@@ -1114,6 +1114,8 @@ function ensureReplyComposer() {
     /* Menú de reacciones: limpio, redondeado y fácil de tocar */
     .chat-reaction-picker{position:fixed;z-index:9999;left:8px;top:8px;display:flex;align-items:center;gap:5px;max-width:calc(100vw - 16px);box-sizing:border-box;padding:7px 9px;border:1px solid rgba(173,86,137,.18);border-radius:28px;background:rgba(255,255,255,.98);box-shadow:0 8px 26px rgba(66,35,58,.16);white-space:nowrap;backdrop-filter:blur(10px);animation:rolitasReactionIn .16s ease-out}
     .chat-reaction-picker[hidden]{display:none!important}
+    .chat-reaction-trigger{display:inline-flex!important;align-items:center;justify-content:center;position:absolute;right:7px;top:7px;z-index:20;width:30px;height:30px;min-width:30px;padding:0;border:1px solid rgba(173,86,137,.22);border-radius:50%;background:rgba(255,255,255,.96);color:#91416f;font-size:17px;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(66,35,58,.12);opacity:.88;pointer-events:auto;touch-action:manipulation}
+    .chat-reaction-trigger:hover,.chat-reaction-trigger:focus-visible{opacity:1;transform:scale(1.08);outline:2px solid rgba(173,86,137,.25);outline-offset:2px}
     .chat-reaction-button{display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:transparent;font-size:23px;line-height:1;cursor:pointer;transition:transform .15s ease,background .15s ease}
     .chat-reaction-button:hover{background:#faedf4;transform:translateY(-2px) scale(1.1)}
     .chat-reaction-button:active{transform:scale(.92)}
@@ -1436,6 +1438,11 @@ const CHAT_REACTIONS = ["❤️", "😂", "😡", "😭"];
 function closeReactionPickers(except = null) {
   document.querySelectorAll(".chat-reaction-picker").forEach((picker) => {
     if (picker !== except) picker.hidden = true;
+    // Los selectores se montan en body para escapar de contenedores con
+    // transform/overflow; elimina los que pertenecían a mensajes ya retirados.
+    if (picker !== except && picker._reactionAnchor && !picker._reactionAnchor.isConnected) {
+      picker.remove();
+    }
   });
 }
 
@@ -4568,11 +4575,30 @@ function renderMessages(docs, { initial = false } = {}) {
       replyMessage();
     });
     reactionPicker.appendChild(replyButton);
-    // Mantener el menú dentro de su burbuja evita que se desconecte
-    // cuando Firestore reconcilia y reutiliza mensajes ya renderizados.
-    bubble.appendChild(reactionPicker);
+
+    // Botón visible permanente: permite reaccionar con un toque/clic,
+    // sin depender de gestos de pulsación prolongada del navegador.
+    const reactionTrigger = document.createElement("button");
+    reactionTrigger.type = "button";
+    reactionTrigger.className = "chat-reaction-trigger";
+    reactionTrigger.textContent = "☺";
+    reactionTrigger.title = "Reaccionar al mensaje";
+    reactionTrigger.setAttribute("aria-label", "Abrir reacciones del mensaje");
+    reactionTrigger.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      closeReactionPickers(reactionPicker);
+      placeReactionPicker();
+    });
+    bubble.appendChild(reactionTrigger);
+
+    // Portal en body: evita que transform, overflow o escalado del mockup
+    // del teléfono alteren el containing block de position:fixed.
+    reactionPicker._reactionAnchor = bubble;
+    document.body.appendChild(reactionPicker);
 
     const placeReactionPicker = () => {
+      if (!bubble.isConnected) return;
       const rect = bubble.getBoundingClientRect();
       reactionPicker.hidden = false;
       reactionPicker.style.visibility = "hidden";
@@ -4580,17 +4606,24 @@ function renderMessages(docs, { initial = false } = {}) {
       reactionPicker.style.top = "8px";
       const pickerRect = reactionPicker.getBoundingClientRect();
       const margin = 8;
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+      const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+      const safeWidth = Math.min(pickerRect.width, viewportWidth - margin * 2);
+      reactionPicker.style.maxWidth = `${safeWidth}px`;
+      const measured = reactionPicker.getBoundingClientRect();
       const left = Math.max(margin, Math.min(
-        rect.left + (rect.width - pickerRect.width) / 2,
-        window.innerWidth - pickerRect.width - margin
+        rect.left + (rect.width - measured.width) / 2,
+        viewportWidth - measured.width - margin
       ));
-      const above = rect.top - pickerRect.height - 10;
+      const above = rect.top - measured.height - 10;
       const below = rect.bottom + 10;
-      const top = above >= margin
-        ? above
-        : Math.min(below, window.innerHeight - pickerRect.height - margin);
+      let top = above >= margin ? above : below;
+      if (top + measured.height > viewportHeight - margin) {
+        top = Math.max(margin, rect.top - measured.height - 10);
+      }
+      top = Math.max(margin, Math.min(top, viewportHeight - measured.height - margin));
       reactionPicker.style.left = `${Math.round(left)}px`;
-      reactionPicker.style.top = `${Math.max(margin, Math.round(top))}px`;
+      reactionPicker.style.top = `${Math.round(top)}px`;
       reactionPicker.style.visibility = "visible";
     };
 
@@ -4649,15 +4682,17 @@ function renderMessages(docs, { initial = false } = {}) {
     bubble.addEventListener("pointercancel", cancelLongPress);
 
     bubble.addEventListener("click", (event) => {
-      if (event.target.closest("button")) return;
+      if (event.target.closest("button, a, input, textarea")) return;
       if (longPressTriggered) {
         longPressTriggered = false;
         event.preventDefault();
         event.stopPropagation();
         return;
       }
-      closeReactionPickers();
-      replyMessage();
+      // Un toque/clic sobre el texto abre el selector. Responder queda
+      // como acción explícita dentro del propio menú.
+      closeReactionPickers(reactionPicker);
+      placeReactionPicker();
     });
     const timestamp = getTimestampMillis(data.createdAt);
 
