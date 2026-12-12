@@ -1538,8 +1538,34 @@ function installChatProfileStyles() {
     .rolitas-profile-modal-close{width:32px;height:32px;border:0;border-radius:50%;background:var(--profile-close-bg,#f4e8f0);color:var(--profile-action,#99527b);font-size:22px;line-height:1;cursor:pointer}
     body[data-theme="dark"] .rolitas-profile-settings{--profile-card-bg:linear-gradient(145deg,rgba(38,27,42,.98),rgba(29,22,34,.98));--profile-text:#eee3ed;--profile-heading:#f7edf5;--profile-muted:#bca8bb;--profile-avatar-border:#4a394b;--profile-action:#e29ac5;--profile-input-bg:#211925;--profile-input-border:#59445a}
     body[data-theme="dark"] .rolitas-profile-modal-panel{--profile-modal-bg:#211925;--profile-modal-border:#59445a;--profile-text:#eee3ed;--profile-heading:#f7edf5;--profile-muted:#bca8bb;--profile-action:#e29ac5;--profile-input-bg:#170f1c;--profile-input-border:#59445a;--profile-close-bg:#3b2a3d}
-    body[data-theme="dark"] .rolitas-profile-photo-label{background:#241a29}
-    body[data-theme="dark"] .rolitas-profile-edit-button{background:rgba(207,112,169,.14);border-color:rgba(207,112,169,.34)}
+    /* El módulo Mensajes conserva su apariencia clara habitual. */
+    .rolitas-profile-onboarding{
+      color:#493747;
+      --onboarding-heading:#493747;
+      --onboarding-muted:#90788a;
+      --onboarding-input-bg:#fff;
+      --onboarding-input-border:#ead4e1;
+      --onboarding-input-text:#493747;
+    }
+    .rolitas-profile-onboarding h3{color:var(--onboarding-heading,#493747)}
+    .rolitas-profile-onboarding>p,
+    .rolitas-profile-onboarding .rolitas-profile-hint{color:var(--onboarding-muted,#90788a)}
+    .rolitas-profile-onboarding input[type="text"]{
+      background:var(--onboarding-input-bg,#fff);
+      border-color:var(--onboarding-input-border,#ead4e1);
+      color:var(--onboarding-input-text,#493747);
+      color-scheme:light dark;
+    }
+    .rolitas-profile-onboarding input[aria-invalid="true"]{
+      border-color:#d45b78!important;
+      box-shadow:0 0 0 3px rgba(212,91,120,.12);
+    }
+    #rolitas-onboarding-feedback{color:var(--onboarding-muted,#8d5478)}
+    /* Barra de escritura en su paleta clara original. */
+    #chat-send-form{
+      background:#fffafd;
+      color:#59465a;
+    }
     @media(prefers-reduced-motion:no-preference){.rolitas-chat-avatar{transition:opacity .2s ease}.rolitas-chat-avatar.is-loading{opacity:.55}}
   `;
   document.head.appendChild(style);
@@ -1917,17 +1943,43 @@ if (onboardingPhotoInput) {
   });
 }
 
+if (onboardingNameInput) {
+  onboardingNameInput.addEventListener("input", () => {
+    if (onboardingNameInput.value.trim().length >= 2) {
+      onboardingNameInput.removeAttribute("aria-invalid");
+      if (onboardingFeedback) onboardingFeedback.textContent = "";
+    }
+  });
+}
+
 if (onboardingForm) {
+  // Evita el aviso nativo del navegador ("Completa este campo").
+  // La validación se muestra dentro del diseño mediante onboardingFeedback.
+  onboardingForm.noValidate = true;
+  if (onboardingNameInput) {
+    onboardingNameInput.required = false;
+    onboardingNameInput.removeAttribute("required");
+    onboardingNameInput.setAttribute("aria-required", "true");
+    onboardingNameInput.setAttribute("autocomplete", "name");
+  }
+
   onboardingForm.addEventListener("submit", async event => {
     event.preventDefault();
     if (!currentUser) return;
     const displayName = String(onboardingNameInput?.value || "").trim().replace(/\s+/g, " ");
     const file = onboardingPhotoInput?.files?.[0];
     if (displayName.length < 2) {
-      if (onboardingFeedback) onboardingFeedback.textContent = "Escribe un nombre de al menos 2 caracteres.";
+      if (onboardingFeedback) {
+        onboardingFeedback.textContent = displayName
+          ? "Escribe un nombre de al menos 2 caracteres."
+          : "Escribe tu nombre para continuar.";
+      }
+      onboardingNameInput?.setAttribute("aria-invalid", "true");
       onboardingNameInput?.focus();
       return;
     }
+    onboardingNameInput?.removeAttribute("aria-invalid");
+    if (onboardingFeedback) onboardingFeedback.textContent = "";
     if (file && (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024)) {
       if (onboardingFeedback) onboardingFeedback.textContent = "La foto debe ser JPG, PNG o WebP y pesar máximo 5 MB.";
       return;
@@ -1956,7 +2008,7 @@ if (onboardingForm) {
       if (profileSettingsAvatar) profileSettingsAvatar.src = photoURL;
       if (profileOnboarding) profileOnboarding.hidden = true;
       if (room) room.hidden = false;
-      onboardingPhotoInput.value = "";
+      if (onboardingPhotoInput) onboardingPhotoInput.value = "";
     } catch (error) {
       console.error("Error creando perfil inicial:", error);
       if (onboardingFeedback) onboardingFeedback.textContent = error?.message || "No se pudo guardar. Revisa tu conexión y las reglas de Firebase.";
@@ -4909,3 +4961,79 @@ document.addEventListener("contextmenu", (event) => {
 window.addEventListener("beforeunload", () => {
   previewObjectUrls.forEach(url => URL.revokeObjectURL(url));
 });
+
+
+
+/* ==========================================================
+   MENSAJES — RESTAURAR APARIENCIA NORMAL (MODO CLARO)
+   Independiente del tema global del teléfono.
+========================================================== */
+(function restoreMessagesLightAppearance() {
+  const id = "rolitas-messages-light-mode";
+  if (document.getElementById(id)) return;
+  const style = document.createElement("style");
+  style.id = id;
+  style.textContent = `
+    #auth-screen, #private-content, #chat-room,
+    #profileOnboarding, .rolitas-profile-onboarding,
+    #chat-messages, #chat-send-form {
+      color-scheme: light !important;
+    }
+
+    #auth-screen, #private-content, #chat-room,
+    .rolitas-profile-onboarding {
+      --onboarding-heading:#493747;
+      --onboarding-muted:#90788a;
+      --onboarding-input-bg:#fff;
+      --onboarding-input-border:#ead4e1;
+      --onboarding-input-text:#493747;
+    }
+
+    .rolitas-profile-onboarding,
+    .rolitas-profile-onboarding .rolitas-profile-onboarding-card {
+      background:#fffafd !important;
+      color:#493747 !important;
+      border-color:#ead4e1 !important;
+    }
+    .rolitas-profile-onboarding h3,
+    .rolitas-profile-onboarding label {
+      color:#493747 !important;
+    }
+    .rolitas-profile-onboarding p,
+    .rolitas-profile-onboarding small,
+    .rolitas-profile-onboarding .rolitas-profile-hint {
+      color:#90788a !important;
+    }
+    .rolitas-profile-onboarding input[type="text"],
+    .rolitas-profile-onboarding input[type="email"],
+    .rolitas-profile-onboarding textarea {
+      background:#fff !important;
+      color:#493747 !important;
+      border-color:#ead4e1 !important;
+      color-scheme:light !important;
+    }
+    #chat-messages {
+      background:#fffafd !important;
+      color:#59465a !important;
+    }
+    #chat-send-form {
+      background:#fffafd !important;
+      color:#59465a !important;
+      border-color:#f0dce8 !important;
+    }
+    #chat-send-form input,
+    #chat-send-form textarea {
+      background:#fff !important;
+      color:#59465a !important;
+      border-color:#ead4e1 !important;
+      color-scheme:light !important;
+    }
+    #chat-send-form input::placeholder,
+    #chat-send-form textarea::placeholder {
+      color:#aa91a4 !important;
+      opacity:1;
+    }
+  `;
+  document.head.appendChild(style);
+})();
+
