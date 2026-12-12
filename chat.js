@@ -3982,9 +3982,9 @@ function renderMessages(docs, { initial = false } = {}) {
 
   if (!messagesBox || !currentUser) return;
 
-  // Los selectores de reacción ahora viven en document.body; limpiar los
-  // portales anteriores antes de reconciliar el historial evita elementos huérfanos.
-  document.querySelectorAll(".chat-reaction-picker").forEach((picker) => picker.remove());
+  // Cada selector de reacción permanece dentro de su propia burbuja.
+  // La reconciliación conserva las burbujas sin cambios, así que también
+  // conserva sus selectores y listeners entre snapshots de Firestore.
 
   const screenVisible = isChatScreenVisible();
 
@@ -4383,9 +4383,9 @@ function renderMessages(docs, { initial = false } = {}) {
       replyMessage();
     });
     reactionPicker.appendChild(replyButton);
-    // Portal al body: evita que el menú quede recortado por overflow/scroll
-    // del chat, especialmente en pantallas móviles y cerca de los bordes.
-    document.body.appendChild(reactionPicker);
+    // Mantener el menú dentro de su burbuja evita que se desconecte
+    // cuando Firestore reconcilia y reutiliza mensajes ya renderizados.
+    bubble.appendChild(reactionPicker);
 
     const placeReactionPicker = () => {
       const rect = bubble.getBoundingClientRect();
@@ -4418,6 +4418,14 @@ function renderMessages(docs, { initial = false } = {}) {
     let pointerStartX = 0;
     let pointerStartY = 0;
 
+    // En computador también se puede abrir con clic derecho.
+    bubble.addEventListener("contextmenu", (event) => {
+      if (event.target.closest("button")) return;
+      event.preventDefault();
+      closeReactionPickers(reactionPicker);
+      placeReactionPicker();
+    });
+
     bubble.addEventListener("pointerdown", (event) => {
       if (event.target.closest("button")) return;
       longPressTriggered = false;
@@ -4428,7 +4436,7 @@ function renderMessages(docs, { initial = false } = {}) {
         longPressTriggered = true;
         closeReactionPickers(reactionPicker);
         placeReactionPicker();
-      }, 550);
+      }, 400);
     });
 
     const cancelLongPress = () => {
