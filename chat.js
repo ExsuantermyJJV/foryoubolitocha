@@ -797,8 +797,6 @@ const profileForm = document.getElementById("rolitas-profile-form");
 const profileNameInput = document.getElementById("rolitas-profile-name");
 const profilePhotoInput = document.getElementById("rolitas-profile-photo");
 const profileSettingsAvatar = document.getElementById("profile-settings-avatar");
-// Ocultar la imagen estática hasta resolver el perfil autenticado en Firebase.
-if (profileSettingsAvatar) profileSettingsAvatar.style.visibility = "hidden";
 const profileSaveButton = document.getElementById("rolitas-profile-save");
 const profileFeedback = document.getElementById("rolitas-profile-feedback");
 const profileOnboarding = document.getElementById("rolitas-profile-onboarding");
@@ -1817,50 +1815,23 @@ function ensureViewOnceViewer() {
 
   viewOnceOverlay.append(close, mediaHost, caption);
   document.body.appendChild(viewOnceOverlay);
-  // Prepara el recurso fuera del visor y confirma que el navegador puede
-  // decodificarlo antes de consumir la visualización única en Firestore.
-  viewOnceOverlay._prepare = async ({ url, type, name }) => {
-    const isVideo = type.startsWith("video/");
-    const media = document.createElement(isVideo ? "video" : "img");
-    media.className = "rolitas-once-media";
-    if (isVideo) {
+  viewOnceOverlay._show = ({ url, type, name }) => {
+    mediaHost.replaceChildren();
+    let media;
+    if (type.startsWith("video/")) {
+      media = document.createElement("video");
       media.controls = true;
-      media.preload = "auto";
+      media.autoplay = true;
       media.playsInline = true;
       media.setAttribute("controlsList", "nodownload noplaybackrate");
       media.addEventListener("ended", closeViewer, { once: true });
     } else {
+      media = document.createElement("img");
       media.alt = name || "Foto de una sola visualización";
-      media.decoding = "async";
     }
-
-    await new Promise((resolve, reject) => {
-      const readyEvent = isVideo ? "loadeddata" : "load";
-      const cleanup = () => {
-        media.removeEventListener(readyEvent, onReady);
-        media.removeEventListener("error", onError);
-      };
-      const onReady = () => { cleanup(); resolve(); };
-      const onError = () => {
-        cleanup();
-        reject(new Error("El navegador no pudo cargar o decodificar el contenido."));
-      };
-      media.addEventListener(readyEvent, onReady, { once: true });
-      media.addEventListener("error", onError, { once: true });
-      media.src = url;
-      if (isVideo) media.load();
-      else if (media.complete && media.naturalWidth > 0) onReady();
-    });
-
-    if (!isVideo && typeof media.decode === "function") {
-      await media.decode();
-    }
-    return media;
-  };
-
-  viewOnceOverlay._show = ({ media, type }) => {
-    if (!media) throw new Error("El contenido no está preparado para mostrarse.");
-    mediaHost.replaceChildren(media);
+    media.className = "rolitas-once-media";
+    media.src = url;
+    mediaHost.appendChild(media);
     viewOnceOverlay.hidden = false;
     document.body.classList.add("rolitas-view-once-open");
     close.focus();
@@ -1940,49 +1911,31 @@ async function openViewOnceAttachment(messageId, attachment, senderUid) {
     card.setAttribute("aria-busy", "true");
   }
 
-  let preparedMedia = null;
-  let consumedSuccessfully = false;
   try {
-    // Primero descargar y preparar el archivo privado. Si Storage/CORS falla,
-    // todavía NO se registra viewedBy y la persona puede volver a intentarlo.
-    const privateUrl = await getPrivateChatMediaUrl(attachment.storagePath);
-    const viewer = ensureViewOnceViewer();
-    preparedMedia = await viewer._prepare({
-      url: privateUrl,
-      type: attachment.contentType || "",
-      name: attachment.name || "Contenido"
-    });
-
-    // Solo después de confirmar que el navegador cargó/decodificó el medio,
-    // consumirlo atómicamente. La transacción evita aperturas en dos equipos.
     if (!isSender) {
       const consumed = await consumeViewOnceMessage(messageId, attachment, senderUid);
       if (!consumed) {
         if (sendError) sendError.textContent = "Este contenido ya fue abierto o no está disponible.";
-        preparedMedia.removeAttribute("src");
-        if (preparedMedia.tagName === "VIDEO") preparedMedia.load();
+        // No se muestra el contenido si Firestore no confirma el consumo.
         return;
       }
-      consumedSuccessfully = true;
     }
 
-    // Ya está listo y el servidor confirmó la apertura: mostrar sin otra descarga.
-    viewer._show({
-      media: preparedMedia,
-      type: attachment.contentType || ""
+    // Descargar con la sesión autenticada y las reglas privadas de Storage.
+    const privateUrl = await getPrivateChatMediaUrl(attachment.storagePath);
+    ensureViewOnceViewer()._show({
+      url: privateUrl,
+      type: attachment.contentType || "",
+      name: attachment.name || "Contenido"
     });
   } catch (error) {
-    if (preparedMedia) {
-      preparedMedia.removeAttribute("src");
-      if (preparedMedia.tagName === "VIDEO") preparedMedia.load();
-    }
     console.error("No se pudo abrir el contenido de una sola visualización:", error);
     if (sendError) {
       sendError.textContent = error?.code === "permission-denied"
         ? "Firebase bloqueó el registro de visualización. Revisa las reglas de Firestore."
         : String(error?.code || "").startsWith("storage/")
           ? describeStorageError(error)
-          : `No se pudo cargar o confirmar la apertura: ${error?.message || "error desconocido"}. No se consumió la visualización si el archivo no llegó a prepararse.`;
+          : `No se pudo confirmar la apertura: ${error?.message || "error desconocido"}. Por seguridad, el contenido no se mostrará.`;
     }
   } finally {
     viewOnceOpening.delete(messageId);
@@ -1991,7 +1944,7 @@ async function openViewOnceAttachment(messageId, attachment, senderUid) {
       // Si falló la transacción, se habilita para permitir reintentar.
       const latest = lastRenderedDocs.find((entry) => entry.id === messageId)?.data();
       const consumed = Boolean(latest?.attachment?.viewedBy?.[currentUser?.uid]);
-      card.disabled = !isSender && (consumedSuccessfully || consumed || alreadyViewed);
+      card.disabled = !isSender && (consumed || alreadyViewed);
       card.removeAttribute("aria-busy");
     }
   }
@@ -2213,30 +2166,6 @@ let peerProfile = null;
 let selectedProfilePhoto = null;
 let removeProfilePhoto = false;
 const DEFAULT_PROFILE_PHOTO = "img/foto.jpg";
-
-// Evita mostrar foto.jpg durante la descarga del avatar privado después de F5.
-// El token evita que una descarga antigua sobrescriba una actualización reciente.
-function setProfileImageWhenReady(img, url, fallbackUrl = DEFAULT_PROFILE_PHOTO) {
-  if (!img) return;
-  const token = String((Number(img.dataset.profileImageToken) || 0) + 1);
-  img.dataset.profileImageToken = token;
-  img.style.visibility = "hidden";
-
-  const reveal = () => {
-    if (img.dataset.profileImageToken === token) img.style.visibility = "visible";
-  };
-  const useFallback = () => {
-    if (img.dataset.profileImageToken !== token) return;
-    img.onload = reveal;
-    img.onerror = reveal;
-    img.src = fallbackUrl;
-  };
-
-  img.onload = reveal;
-  img.onerror = useFallback;
-  img.src = url || fallbackUrl;
-  if (img.complete && img.naturalWidth > 0) reveal();
-}
 
 function installChatProfileStyles() {
   if (document.getElementById("rolitas-chat-profile-styles")) return;
@@ -2465,25 +2394,21 @@ function setupProfileSettingsEditor() {
 async function setProfilePhotoPreview(photoPathOrLocalUrl) {
   const editorPreview = document.getElementById("rolitas-edit-photo-preview-image");
   const targets = [profileSettingsAvatar, editorPreview].filter(Boolean);
-
   if (!photoPathOrLocalUrl) {
-    for (const img of targets) setProfileImageWhenReady(img, DEFAULT_PROFILE_PHOTO);
+    for (const img of targets) img.src = DEFAULT_PROFILE_PHOTO;
     return;
   }
-
   if (/^(blob:|data:|https?:)/i.test(photoPathOrLocalUrl)) {
-    for (const img of targets) setProfileImageWhenReady(img, photoPathOrLocalUrl);
+    // Solo para previsualización local o imagen predeterminada; no se persiste.
+    for (const img of targets) img.src = photoPathOrLocalUrl;
     return;
   }
-
-  // No mostrar foto.jpg mientras se descarga la foto privada desde Storage.
-  for (const img of targets) img.style.visibility = "hidden";
   try {
     const privateUrl = await getPrivateProfileMediaUrl(photoPathOrLocalUrl);
-    for (const img of targets) setProfileImageWhenReady(img, privateUrl);
+    for (const img of targets) img.src = privateUrl;
   } catch (error) {
     console.error("No se pudo cargar el avatar privado:", error);
-    for (const img of targets) setProfileImageWhenReady(img, DEFAULT_PROFILE_PHOTO);
+    for (const img of targets) img.src = DEFAULT_PROFILE_PHOTO;
   }
 }
 
@@ -2578,9 +2503,12 @@ if (profileSettingsAvatar) {
 }
 
 
-// Apodo privado: se guarda SOLO en este dispositivo y por cuenta local.
-// No escribe en el perfil compartido de la otra persona ni genera lecturas Firebase.
+// Apodo privado sincronizado en Firestore por cuenta y por contacto.
+// Cada usuario solo puede leer/escribir su propio documento privado.
+// localStorage se conserva como caché y para migrar apodos antiguos.
 let peerNickname = "";
+let stopPeerNicknameListener = null;
+let peerNicknameSaveInProgress = false;
 
 function getPeerNicknameStorageKey() {
   if (!currentUser?.uid) return "";
@@ -2588,15 +2516,80 @@ function getPeerNicknameStorageKey() {
   return peerUid ? `rolitas_peer_nickname_${currentUser.uid}_${peerUid}` : "";
 }
 
+function getPeerNicknameDocumentRef(user = currentUser) {
+  if (!user?.uid || !isAllowedChatUser(user)) return null;
+  const peerUid = Object.keys(CHAT_ALLOWED_USERS).find(uid => uid !== user.uid);
+  if (!peerUid) return null;
+  return doc(db, "privateSettings", user.uid, "peerNicknames", peerUid);
+}
+
 function loadPeerNickname() {
   const key = getPeerNicknameStorageKey();
   if (!key) return "";
   try {
-    return (localStorage.getItem(key) || "").trim();
+    return (localStorage.getItem(key) || "").trim().slice(0, 35);
   } catch (error) {
-    console.warn("No se pudo leer el apodo local:", error);
+    console.warn("No se pudo leer la caché local del apodo:", error);
     return "";
   }
+}
+
+function cachePeerNickname(value) {
+  const key = getPeerNicknameStorageKey();
+  if (!key) return;
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch (error) {
+    // La nube es el almacenamiento principal; la caché local es opcional.
+    console.warn("No se pudo actualizar la caché local del apodo:", error);
+  }
+}
+
+function startPeerNicknameSync(user, peerUid) {
+  if (stopPeerNicknameListener) stopPeerNicknameListener();
+  stopPeerNicknameListener = null;
+  if (!user || !peerUid || !isAllowedChatUser(user)) return;
+
+  const nicknameRef = getPeerNicknameDocumentRef(user);
+  if (!nicknameRef) return;
+
+  // La caché local se muestra de inmediato mientras llega el estado de Firestore.
+  peerNickname = loadPeerNickname();
+  renderChatPeerProfile();
+
+  stopPeerNicknameListener = onSnapshot(nicknameRef, async snapshot => {
+    if (currentUser?.uid !== user.uid) return;
+
+    if (snapshot.exists()) {
+      const cloudValue = String(snapshot.data()?.nickname || "").trim().replace(/\s+/g, " ").slice(0, 35);
+      peerNickname = cloudValue;
+      cachePeerNickname(cloudValue);
+      renderChatPeerProfile();
+      return;
+    }
+
+    // Migración única: conserva en la nube los apodos creados con la versión anterior.
+    const legacyValue = loadPeerNickname();
+    if (legacyValue) {
+      try {
+        await setDoc(nicknameRef, {
+          nickname: legacyValue,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      } catch (error) {
+        console.error("No se pudo migrar el apodo local a Firestore:", error);
+      }
+    } else {
+      peerNickname = "";
+      renderChatPeerProfile();
+    }
+  }, error => {
+    console.error("No se pudo sincronizar el apodo privado:", error);
+    // Si la nube falla temporalmente, se conserva el valor local visible.
+    peerNickname = loadPeerNickname();
+    renderChatPeerProfile();
+  });
 }
 
 function getPeerVisibleName() {
@@ -2646,28 +2639,43 @@ function ensurePeerProfileModal() {
     if (event.key === "Escape" && !modal.hidden) close();
   });
 
-  const save = () => {
-    const key = getPeerNicknameStorageKey();
-    if (!key) return;
+  const save = async () => {
+    const nicknameRef = getPeerNicknameDocumentRef();
+    if (!nicknameRef || peerNicknameSaveInProgress) return;
     const input = document.getElementById("rolitas-peer-nickname-input");
     const feedback = document.getElementById("rolitas-peer-nickname-feedback");
-    const value = String(input?.value || "").trim().replace(/\s+/g, " ");
+    const saveButton = document.getElementById("rolitas-peer-nickname-save");
+    const clearButton = document.getElementById("rolitas-peer-nickname-clear");
+    const value = String(input?.value || "").trim().replace(/\s+/g, " ").slice(0, 35);
+
+    peerNicknameSaveInProgress = true;
+    if (saveButton) saveButton.disabled = true;
+    if (clearButton) clearButton.disabled = true;
+    if (feedback) feedback.textContent = "Guardando en la nube...";
+
     try {
-      if (value) {
-        localStorage.setItem(key, value);
-        peerNickname = value;
-      } else {
-        localStorage.removeItem(key);
-        peerNickname = "";
-      }
+      await setDoc(nicknameRef, {
+        nickname: value,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+
+      // Solo se confirma el guardado local/UI después de que Firestore responda.
+      peerNickname = value;
+      cachePeerNickname(value);
       renderChatPeerProfile();
       if (feedback) feedback.textContent = value
-        ? "Apodo guardado solo para ti."
-        : "Se mostrará el nombre original del perfil.";
-      window.setTimeout(close, 450);
+        ? "Apodo guardado y sincronizado en tus dispositivos."
+        : "Apodo eliminado. Se mostrará el nombre original.";
+      window.setTimeout(close, 650);
     } catch (error) {
-      console.error("No se pudo guardar el apodo local:", error);
-      if (feedback) feedback.textContent = "No se pudo guardar en este dispositivo.";
+      console.error("No se pudo guardar el apodo en Firestore:", error);
+      if (feedback) feedback.textContent = error?.code === "permission-denied"
+        ? "Firebase bloqueó el guardado. Actualiza las reglas de Firestore indicadas."
+        : "No se pudo sincronizar. Revisa tu conexión e inténtalo otra vez.";
+    } finally {
+      peerNicknameSaveInProgress = false;
+      if (saveButton) saveButton.disabled = false;
+      if (clearButton) clearButton.disabled = false;
     }
   };
 
@@ -2740,27 +2748,12 @@ function renderChatPeerProfile() {
   installChatProfileStyles();
   if (peerName) peerName.textContent = getPeerVisibleName();
   if (peerAvatar) {
+    peerAvatar.src = DEFAULT_PROFILE_PHOTO;
     const peerPhotoPath = peerProfile?.photoPath;
+    if (peerPhotoPath) getPrivateProfileMediaUrl(peerPhotoPath)
+      .then(url => { if (peerAvatar.isConnected && peerProfile?.photoPath === peerPhotoPath) peerAvatar.src = url; })
+      .catch(error => console.error("No se pudo cargar el avatar privado:", error));
     peerAvatar.alt = peerProfile?.displayName ? `Foto de ${peerProfile.displayName}` : "Foto de perfil";
-
-    if (!peerPhotoPath) {
-      setProfileImageWhenReady(peerAvatar, DEFAULT_PROFILE_PHOTO);
-    } else {
-      // Ocultar el fallback hasta que esté lista la foto privada del contacto.
-      peerAvatar.style.visibility = "hidden";
-      getPrivateProfileMediaUrl(peerPhotoPath)
-        .then(url => {
-          if (peerAvatar.isConnected && peerProfile?.photoPath === peerPhotoPath) {
-            setProfileImageWhenReady(peerAvatar, url);
-          }
-        })
-        .catch(error => {
-          console.error("No se pudo cargar el avatar privado:", error);
-          if (peerAvatar.isConnected && peerProfile?.photoPath === peerPhotoPath) {
-            setProfileImageWhenReady(peerAvatar, DEFAULT_PROFILE_PHOTO);
-          }
-        });
-    }
   }
 }
 
@@ -2781,8 +2774,10 @@ if (peerAvatar && !peerAvatar.dataset.nicknameClickBound) {
 function stopProfileSync() {
   if (stopOwnProfileListener) stopOwnProfileListener();
   if (stopPeerProfileListener) stopPeerProfileListener();
+  if (stopPeerNicknameListener) stopPeerNicknameListener();
   stopOwnProfileListener = null;
   stopPeerProfileListener = null;
+  stopPeerNicknameListener = null;
   ownProfile = null;
   peerProfile = null;
 }
@@ -2798,6 +2793,7 @@ function startProfileSync(user) {
   installChatProfileStyles();
   const otherUid = Object.keys(CHAT_ALLOWED_USERS).find(uid => uid !== user.uid);
   peerNickname = loadPeerNickname();
+  startPeerNicknameSync(user, otherUid);
   stopOwnProfileListener = onSnapshot(doc(db, "profiles", user.uid), snapshot => {
     ownProfile = snapshot.exists() ? snapshot.data() : null;
     if (ownProfile?.wallpaperPath) dispatchPrivateWallpaper(ownProfile.wallpaperPath);
@@ -5628,10 +5624,6 @@ sendForm?.addEventListener("submit", async (event) => {
 
       const fileRef = storageRef(storage, path);
 
-      // Reservar un ID estable antes de subir el archivo.
-      // Los reintentos reutilizan este mismo documento.
-      const attachmentMessageRef = doc(messagesRef);
-
       if (sendError) {
 
         sendError.textContent = `Subiendo ${index + 1} de ${selectedFiles.length}: ${file.name}`;
@@ -5684,9 +5676,7 @@ sendForm?.addEventListener("submit", async (event) => {
 
       };
 
-      // Guardar en el ID reservado evita crear otro documento al reintentar.
-      await setDoc(attachmentMessageRef, attachmentMessageData);
-
+      const attachmentMessageRef = await addDoc(messagesRef, attachmentMessageData);
       notifyPeerAboutMessage(attachmentMessageData, attachmentMessageRef.id);
       scrollToLatestAfterSend();
 
