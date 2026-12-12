@@ -238,7 +238,7 @@ const messagesRef = collection(
 ========================================== */
 
 const ROLITAS_VAPID_PUBLIC_KEY =
-  "BHjsN1n94AiU5w2Nhvqu5pRqiUYShTnzS3lFSVJ67s03ABzgEm1kz0unOaqQeJx556bAg5XhmQHqrTETdvhhwJU";
+  "BP8068dcVde_HKQaZEZLJ_hRYZY6BccsS7MFBT4foIKPHOtm4CPbeAb_jFsonoyDi-ZFp4mok6Gi3W2pWYjZedA";
 
 function urlBase64ToUint8Array(base64String) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
