@@ -464,6 +464,8 @@ function showScreen(appName) {
 
   currentApp = appName;
   document.body.dataset.currentApp = appName;
+  // La tarjeta de permisos vive dentro del chat y se sincroniza al navegar.
+  window.syncRolitasPushPrompt?.();
 
   // Restaurar el scroll general de la aplicación.
   const savedScrollTop = appScrollPositions.get(appName) ?? 0;
@@ -882,39 +884,66 @@ window.addEventListener("storage", event => {
 updateUnreadBadge(unreadCount);
 
 
-/* 10. NOTIFICACIONES DE MENSAJES: ESTILO WHATSAPP */
+/* 10. NOTIFICACIONES DE MENSAJES + PERMISO REAL DEL NAVEGADOR */
 (function installMessageNotifications() {
-  if (!phoneScreen || document.getElementById("rolitas-message-notification-styles")) return;
+  if (document.getElementById("rolitas-message-notification-styles")) return;
 
   const style = document.createElement("style");
   style.id = "rolitas-message-notification-styles";
   style.textContent = `
-    #rolitas-message-toast {
+    #rolitas-message-toast{
       position:absolute;top:12px;left:12px;right:12px;z-index:100000;
-      display:flex;align-items:center;gap:11px;padding:12px 13px;
-      border:1px solid rgba(255,255,255,.16);border-radius:17px;
-      color:#fff;background:linear-gradient(145deg,rgba(37,48,43,.98),rgba(20,29,26,.98));
-      box-shadow:0 12px 32px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.09);
-      -webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);
-      cursor:pointer;animation:rolitasToastIn .22s ease-out;
+      display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:12px;
+      min-height:76px;padding:13px 14px;box-sizing:border-box;
+      border:1px solid rgba(255,255,255,.13);border-radius:19px;
+      color:#fff;background:linear-gradient(135deg,rgba(34,43,39,.98),rgba(17,25,23,.98));
+      box-shadow:0 14px 34px rgba(0,0,0,.34),inset 0 1px 0 rgba(255,255,255,.08);
+      -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
+      text-align:left;cursor:pointer;animation:rolitasToastIn .24s ease-out;
     }
     #rolitas-message-toast[hidden]{display:none!important}
     #rolitas-message-toast .rolitas-toast-avatar{
-      width:39px;height:39px;flex:0 0 39px;display:grid;place-items:center;
-      border-radius:50%;background:linear-gradient(145deg,#7bc9a5,#287b60);
-      color:white;font-size:17px;box-shadow:inset 0 1px 2px rgba(255,255,255,.3)
+      width:44px;height:44px;display:grid;place-items:center;overflow:hidden;
+      border:1px solid rgba(255,255,255,.22);border-radius:50%;
+      background:linear-gradient(145deg,#79c7a5,#28775e);color:#fff;font-size:17px;
     }
-    #rolitas-message-toast .rolitas-toast-copy{min-width:0;flex:1}
-    #rolitas-message-toast strong{display:block;font-size:12px;font-weight:800;line-height:1.35}
-    #rolitas-message-toast p{margin:3px 0 0;color:rgba(255,255,255,.82);font-size:11px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    #rolitas-message-toast .rolitas-toast-time{align-self:flex-start;color:rgba(255,255,255,.62);font-size:9px;white-space:nowrap}
-    #rolitas-message-toast .rolitas-toast-enable{
-      display:none;margin-top:6px;padding:4px 8px;border:1px solid rgba(255,255,255,.2);
-      border-radius:8px;color:#d7f5e5;background:rgba(255,255,255,.08);font-size:9px;font-weight:700
-    }
-    #rolitas-message-toast.show-enable .rolitas-toast-enable{display:inline-block}
-    @keyframes rolitasToastIn{from{opacity:0;transform:translateY(-9px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+    #rolitas-message-toast .rolitas-toast-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+    #rolitas-message-toast .rolitas-toast-copy{display:flex;min-width:0;flex-direction:column;gap:4px}
+    #rolitas-message-toast .rolitas-toast-heading{display:flex;align-items:center;gap:7px;min-width:0}
+    #rolitas-message-toast .rolitas-toast-name{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:800;line-height:1.25}
+    #rolitas-message-toast .rolitas-toast-label{flex:none;color:#9ed8bb;font-size:8px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+    #rolitas-message-toast .rolitas-toast-preview{display:block;margin:0;overflow:hidden;color:rgba(255,255,255,.78);font-size:11px;line-height:1.4;text-overflow:ellipsis;white-space:nowrap}
+    #rolitas-message-toast .rolitas-toast-time{align-self:start;padding-top:2px;color:rgba(255,255,255,.55);font-size:9px;white-space:nowrap}
+    @keyframes rolitasToastIn{from{opacity:0;transform:translateY(-8px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
     @media(prefers-reduced-motion:reduce){#rolitas-message-toast{animation:none}}
+
+    #rolitas-webpush-prompt{
+      position:relative;z-index:5;width:calc(100% - 20px);max-width:520px;
+      display:grid;grid-template-columns:42px minmax(0,1fr);align-items:center;gap:11px;
+      margin:10px auto 12px;padding:13px 14px;box-sizing:border-box;
+      border:1px solid rgba(226,154,199,.28);border-radius:17px;
+      background:radial-gradient(circle at 0 0,rgba(211,112,174,.20),transparent 48%),linear-gradient(135deg,rgba(43,31,48,.98),rgba(25,25,37,.98));
+      color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.07);
+      font-family:inherit;animation:rolitasPromptIn .48s cubic-bezier(.2,.8,.2,1) both;
+      overflow:hidden;isolation:isolate;
+    }
+    #rolitas-webpush-prompt::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#f2a4d2,#9b70cf);opacity:.9}
+    #rolitas-webpush-prompt[hidden]{display:none!important}
+    #rolitas-webpush-prompt .rolitas-push-icon{width:42px;height:42px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.13);border-radius:14px;background:linear-gradient(145deg,#d978b3,#8852a5);font-size:19px;box-shadow:0 5px 15px rgba(183,91,157,.25);animation:rolitasBellFloat 2.8s ease-in-out infinite}
+    #rolitas-webpush-prompt .rolitas-push-content{min-width:0}
+    #rolitas-webpush-prompt strong{display:block;margin:1px 0 5px;font-size:12px;font-weight:850;letter-spacing:.01em}
+    #rolitas-webpush-prompt .rolitas-push-description{margin:0;color:rgba(255,255,255,.73);font-size:10px;line-height:1.5}
+    #rolitas-webpush-prompt .rolitas-push-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+    #rolitas-webpush-prompt button{min-height:32px;padding:0 12px;border:0;border-radius:10px;font-family:inherit;font-size:10px;font-weight:750;cursor:pointer;transition:transform .18s ease,filter .18s ease,background .18s ease}
+    #rolitas-webpush-prompt button:active{transform:scale(.97)}
+    #rolitas-webpush-prompt button:disabled{opacity:.65;cursor:wait}
+    #rolitas-webpush-prompt .rolitas-push-allow{background:linear-gradient(135deg,#e28bc1,#a76ac0);color:#fff;box-shadow:0 4px 12px rgba(193,103,166,.22)}
+    #rolitas-webpush-prompt .rolitas-push-later{background:rgba(255,255,255,.08);color:rgba(255,255,255,.78)}
+    #rolitas-webpush-prompt .rolitas-push-feedback{grid-column:1/-1;min-height:0;margin:0;color:#f1bfdc;font-size:10px;line-height:1.4}
+    @keyframes rolitasPromptIn{from{opacity:0;transform:translateY(13px) scale(.975);filter:blur(3px)}to{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}}
+    @keyframes rolitasBellFloat{0%,100%{transform:translateY(0) rotate(0)}45%{transform:translateY(-2px) rotate(-7deg)}60%{transform:translateY(0) rotate(6deg)}}
+    @media(max-width:520px){#rolitas-webpush-prompt{width:calc(100% - 16px);margin:8px auto 10px;padding:11px 12px;gap:9px}}
+    @media(prefers-reduced-motion:reduce){#rolitas-webpush-prompt,#rolitas-webpush-prompt .rolitas-push-icon{animation:none!important;transition:none!important}}
   `;
   document.head.appendChild(style);
 
@@ -926,15 +955,108 @@ updateUnreadBadge(unreadCount);
   toast.innerHTML = `
     <span class="rolitas-toast-avatar" aria-hidden="true"><i class="fa-solid fa-comment-dots"></i></span>
     <span class="rolitas-toast-copy">
-      <strong class="rolitas-toast-name">Nuevo mensaje</strong>
-      <p class="rolitas-toast-preview"></p>
-      <span class="rolitas-toast-enable">Activar notificaciones</span>
+      <span class="rolitas-toast-heading"><strong class="rolitas-toast-name">Nuevo mensaje</strong><span class="rolitas-toast-label">Mensaje</span></span>
+      <span class="rolitas-toast-preview"></span>
     </span>
     <span class="rolitas-toast-time">ahora</span>`;
-  phoneScreen.appendChild(toast);
+  if (phoneScreen) phoneScreen.appendChild(toast);
 
+  // Solicitud de permiso separada del teléfono simulado: el navegador
+  // muestra su diálogo nativo únicamente después de pulsar este botón.
+  const pushPrompt = document.createElement("aside");
+  pushPrompt.id = "rolitas-webpush-prompt";
+  pushPrompt.hidden = true;
+  pushPrompt.setAttribute("aria-label", "Activar notificaciones del sitio");
+  pushPrompt.innerHTML = `
+    <span class="rolitas-push-icon" aria-hidden="true">🔔</span>
+    <div class="rolitas-push-content">
+      <strong>Recibe nuestros mensajes</strong>
+      <p class="rolitas-push-description">Que no se te escape ningún mensaje. Recibe avisos incluso cuando salgas del chat.</p>
+      <div class="rolitas-push-actions">
+        <button type="button" class="rolitas-push-allow">Permitir notificaciones</button>
+        <button type="button" class="rolitas-push-later">Ahora no</button>
+      </div>
+    </div>
+    <p class="rolitas-push-feedback" role="status" aria-live="polite"></p>`;
+  // La invitación se integra en la propia conversación, no como un popup
+  // flotante fuera del chat. Se coloca al inicio del área del chat.
+  const chatPromptHost = room || getScreen("messages") || phoneScreen;
+  if (chatPromptHost) chatPromptHost.prepend(pushPrompt);
+
+  let promptDismissed = false;
   let toastTimer = null;
   let lastNotificationId = "";
+  let notificationRegistration = null;
+
+  async function getNotificationRegistration() {
+    if (!("serviceWorker" in navigator)) return null;
+    if (notificationRegistration) return notificationRegistration;
+    try {
+      notificationRegistration = await navigator.serviceWorker.register("/service-worker.js");
+      await navigator.serviceWorker.ready;
+      return notificationRegistration;
+    } catch (error) {
+      console.warn("No se pudo registrar el Service Worker de notificaciones:", error);
+      return null;
+    }
+  }
+
+  function syncPushPrompt() {
+    const canAsk = rolitasAuthenticated && currentApp === "messages" &&
+      ("Notification" in window) && Notification.permission === "default";
+    pushPrompt.hidden = !canAsk || promptDismissed;
+  }
+  window.syncRolitasPushPrompt = syncPushPrompt;
+
+  async function requestWebsiteNotifications() {
+    const feedback = pushPrompt.querySelector(".rolitas-push-feedback");
+    const allowButton = pushPrompt.querySelector(".rolitas-push-allow");
+    if (!("Notification" in window)) {
+      feedback.textContent = "Este navegador no admite notificaciones web.";
+      return;
+    }
+    if (!window.isSecureContext) {
+      feedback.textContent = "Las notificaciones requieren HTTPS. Abre la web desde su dirección segura.";
+      return;
+    }
+    if (Notification.permission === "denied") {
+      feedback.textContent = "El permiso está bloqueado. Actívalo desde los ajustes del sitio en el navegador.";
+      return;
+    }
+    allowButton.disabled = true;
+    allowButton.textContent = "Solicitando…";
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission === "granted") {
+        const registration = await getNotificationRegistration();
+        feedback.textContent = registration
+          ? "¡Permiso activado en este dispositivo!"
+          : "Permiso concedido. No se pudo preparar el servicio en segundo plano.";
+        pushPrompt.hidden = true;
+      } else if (permission === "denied") {
+        feedback.textContent = "El navegador bloqueó las notificaciones. Puedes habilitarlas en los ajustes del sitio.";
+        pushPrompt.hidden = true;
+      } else {
+        feedback.textContent = "No se activaron las notificaciones.";
+      }
+    } catch (error) {
+      console.error("Error solicitando permiso de notificaciones:", error);
+      feedback.textContent = "No se pudo activar. Inténtalo desde el navegador.";
+    } finally {
+      allowButton.disabled = false;
+      allowButton.textContent = "Permitir notificaciones";
+    }
+  }
+
+  pushPrompt.querySelector(".rolitas-push-allow").addEventListener("click", requestWebsiteNotifications);
+  pushPrompt.querySelector(".rolitas-push-later").addEventListener("click", () => {
+    promptDismissed = true;
+    pushPrompt.hidden = true;
+  });
+  syncPushPrompt();
+  window.addEventListener("rolitas:auth-state", () => {
+    syncPushPrompt();
+  });
 
   function openMessages() {
     toast.hidden = true;
@@ -942,23 +1064,9 @@ updateUnreadBadge(unreadCount);
     openApp("messages");
   }
 
-  toast.addEventListener("click", async event => {
-    if (event.target.closest(".rolitas-toast-enable")) {
-      event.stopPropagation();
-      if ("Notification" in window && Notification.permission === "default") {
-        const permission = await Notification.requestPermission();
-        toast.classList.toggle("show-enable", permission !== "granted");
-        if (permission === "granted") {
-          toast.querySelector(".rolitas-toast-enable").textContent = "Notificaciones activadas ✓";
-          setTimeout(() => toast.classList.remove("show-enable"), 1400);
-        }
-      }
-      return;
-    }
-    openMessages();
-  });
+  toast.addEventListener("click", openMessages);
 
-  window.addEventListener("rolitas:incoming-message", event => {
+  window.addEventListener("rolitas:incoming-message", async event => {
     const detail = event.detail || {};
     const sender = String(detail.senderName || "Nuevo mensaje").slice(0, 60);
     const preview = String(detail.text || "Te ha enviado un mensaje.").slice(0, 180);
@@ -968,38 +1076,53 @@ updateUnreadBadge(unreadCount);
 
     if (currentApp !== "messages") updateUnreadBadge(unreadCount + 1);
 
-    // Si la pestaña está en segundo plano y el usuario ya autorizó,
-    // mostrar la notificación nativa del navegador.
     if (document.hidden && "Notification" in window && Notification.permission === "granted") {
       try {
-        const notification = new Notification(sender, {
+        const registration = await getNotificationRegistration();
+        const options = {
           body: preview,
-          tag: "nuestras-rolitas-message",
+          tag: `nuestras-rolitas-${messageId}`,
           renotify: true,
-        });
-        notification.onclick = () => {
-          window.focus();
-          openMessages();
-          notification.close();
+          icon: detail.senderPhoto || "/img/icon-192.png",
+          badge: "/img/icon-192.png",
+          data: { url: "/", messageId }
         };
+        if (registration?.showNotification) {
+          await registration.showNotification(sender, options);
+        } else {
+          const notification = new Notification(sender, options);
+          notification.onclick = () => { window.focus(); openMessages(); notification.close(); };
+        }
       } catch (error) {
-        console.warn("No se pudo mostrar la notificación del navegador:", error);
+        console.warn("No se pudo mostrar la notificación del dispositivo:", error);
       }
     }
 
-    // En primer plano, mostrar una tarjeta flotante dentro del teléfono.
-    if (!document.hidden && currentApp !== "messages") {
-      toast.querySelector(".rolitas-toast-name").textContent = sender;
-      toast.querySelector(".rolitas-toast-preview").textContent = preview;
-      toast.classList.toggle("show-enable", "Notification" in window && Notification.permission === "default");
-      toast.querySelector(".rolitas-toast-enable").textContent = "Activar notificaciones";
+    if (!document.hidden && currentApp !== "messages" && toast) {
+      const avatar = toast.querySelector(".rolitas-toast-avatar");
+      const nameNode = toast.querySelector(".rolitas-toast-name");
+      const previewNode = toast.querySelector(".rolitas-toast-preview");
+      if (nameNode) nameNode.textContent = sender;
+      if (previewNode) previewNode.textContent = preview;
+      if (avatar) {
+        avatar.replaceChildren();
+        if (detail.senderPhoto) {
+          const photo = document.createElement("img");
+          photo.src = detail.senderPhoto;
+          photo.alt = "";
+          avatar.appendChild(photo);
+        } else {
+          const icon = document.createElement("i");
+          icon.className = "fa-solid fa-comment-dots";
+          avatar.appendChild(icon);
+        }
+      }
       toast.hidden = false;
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(() => { toast.hidden = true; }, 6500);
     }
   });
 })();
-
 
 /* 11. PERSONALIZACIÓN DEL TELÉFONO */
 

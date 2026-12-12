@@ -1237,11 +1237,6 @@ function ensureViewOnceViewer() {
   return viewOnceOverlay;
 }
 
-// Instalar desde el inicio los estilos de las tarjetas de visualización única.
-// Antes se inyectaban solo al abrir el visor; por eso el destinatario veía
-// el botón HTML sin diseño hasta abrir una foto.
-ensureViewOnceViewer();
-
 // Evita aperturas simultáneas desde varios clics de la misma pestaña.
 const viewOnceOpening = new Set();
 
@@ -1716,6 +1711,10 @@ function loadPeerNickname() {
 
 function getPeerVisibleName() {
   return peerNickname || peerProfile?.displayName || "Contacto";
+}
+
+function getOwnVisibleName() {
+  return ownProfile?.displayName || currentUser?.displayName || currentUser?.email?.split("@")[0] || "Mi persona";
 }
 
 function ensurePeerProfileModal() {
@@ -3998,7 +3997,11 @@ function startMessagesListener(user) {
 
                 messageId: change.doc.id,
 
-                senderName: data.senderName || "Nuevo mensaje",
+                senderName: (!data.senderName || ["usuario", "nuevo mensaje", "mas", "contacto"].includes(String(data.senderName).trim().toLowerCase()))
+                  ? getPeerVisibleName()
+                  : data.senderName,
+
+                senderPhoto: peerProfile?.photoURL || "",
 
                 text: data.text
                   || (data.attachment?.name ? `📎 ${data.attachment.name}` : "")
@@ -4328,7 +4331,7 @@ sendForm?.addEventListener("submit", async (event) => {
 
       senderUid: sendingUser.uid,
 
-      senderName: "Usuario",
+      senderName: getOwnVisibleName(),
 
       createdAt: serverTimestamp(),
 
@@ -4431,7 +4434,7 @@ sendForm?.addEventListener("submit", async (event) => {
 
         senderUid: currentUser.uid,
 
-        senderName: "Usuario",
+        senderName: getOwnVisibleName(),
 
         createdAt: serverTimestamp(),
 
