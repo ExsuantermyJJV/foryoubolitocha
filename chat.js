@@ -339,7 +339,10 @@ function invalidatePrivateProfileMediaUrl(storagePath) {
 }
 
 async function dispatchPrivateWallpaper(path) {
-  if (!path) return;
+  if (!path) {
+    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-cleared"));
+    return;
+  }
   try {
     const wallpaperURL = await getPrivateProfileMediaUrl(path);
     window.dispatchEvent(new CustomEvent("rolitas:wallpaper-saved", {
@@ -347,6 +350,9 @@ async function dispatchPrivateWallpaper(path) {
     }));
   } catch (error) {
     console.error("No se pudo cargar el fondo privado:", error);
+    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-error", {
+      detail: { message: error?.message || "No se pudo cargar el fondo guardado." }
+    }));
   }
 }
 
@@ -374,6 +380,27 @@ window.addEventListener("rolitas:wallpaper-selected", async event => {
     console.error("No se pudo sincronizar el fondo privado:", error);
     window.dispatchEvent(new CustomEvent("rolitas:wallpaper-error", {
       detail: { message: error?.message || "No se pudo guardar el fondo en la nube." }
+    }));
+  }
+});
+
+window.addEventListener("rolitas:wallpaper-remove", async () => {
+  const user = auth.currentUser;
+  if (!user || !isAllowedChatUser(user)) return;
+  try {
+    const wallpaperPath = `profiles/${user.uid}/wallpaper.jpg`;
+    invalidatePrivateProfileMediaUrl(wallpaperPath);
+    await setDoc(doc(db, "profiles", user.uid), {
+      uid: user.uid,
+      wallpaperPath: null,
+      wallpaperURL: null,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-cleared"));
+  } catch (error) {
+    console.error("No se pudo quitar el fondo sincronizado:", error);
+    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-error", {
+      detail: { message: error?.message || "No se pudo quitar el fondo de la nube." }
     }));
   }
 });
@@ -2796,7 +2823,12 @@ function startProfileSync(user) {
   startPeerNicknameSync(user, otherUid);
   stopOwnProfileListener = onSnapshot(doc(db, "profiles", user.uid), snapshot => {
     ownProfile = snapshot.exists() ? snapshot.data() : null;
-    if (ownProfile?.wallpaperPath) dispatchPrivateWallpaper(ownProfile.wallpaperPath);
+    // El mismo path puede sobrescribirse; invalida la copia en memoria en
+    // cada actualización del perfil antes de volver a descargarlo.
+    if (ownProfile?.wallpaperPath) {
+      invalidatePrivateProfileMediaUrl(ownProfile.wallpaperPath);
+    }
+    dispatchPrivateWallpaper(ownProfile?.wallpaperPath || null);
     const profileReady = Boolean(ownProfile?.displayName);
     if (room) room.hidden = !profileReady;
     if (profileOnboarding) profileOnboarding.hidden = profileReady;

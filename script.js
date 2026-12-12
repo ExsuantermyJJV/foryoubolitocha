@@ -1156,18 +1156,22 @@ const defaultCustomization = {
 let customization = { ...defaultCustomization };
 
 function saveCustomization() {
+  // El fondo pertenece al perfil Firebase de cada cuenta.
+  // localStorage conserva únicamente preferencias visuales no sensibles.
   try {
     localStorage.setItem(
       CUSTOMIZATION_KEY,
-      JSON.stringify(customization)
+      JSON.stringify({
+        accent: customization.accent,
+        theme: customization.theme
+      })
     );
   } catch (error) {
-    console.warn(
-      "No se pudo guardar la personalización. La imagen podría ser demasiado grande.",
-      error
-    );
+    console.warn("No se pudieron guardar las preferencias visuales.", error);
   }
 }
+
+let currentWallpaperPreviewUrl = "";
 
 function applyCustomization() {
   const root = document.documentElement;
@@ -1214,7 +1218,9 @@ function loadCustomization() {
 
       customization = {
         ...defaultCustomization,
-        ...parsed
+        accent: parsed.accent || defaultCustomization.accent,
+        theme: parsed.theme || defaultCustomization.theme,
+        wallpaper: ""
       };
     }
   } catch (error) {
@@ -1224,14 +1230,24 @@ function loadCustomization() {
   applyCustomization();
 }
 
-/* El fondo sincronizado del perfil de Firebase prevalece sobre la copia local.
-   Así se recupera al borrar caché o iniciar sesión desde otro dispositivo. */
-window.addEventListener("rolitas:profile-updated", event => {
-  const wallpaperURL = String(event.detail?.profile?.wallpaperURL || "");
-  if (!wallpaperURL) return;
-  customization.wallpaper = wallpaperURL;
+/* Firebase es la única fuente del fondo: se restaura al iniciar sesión
+   y se sincroniza entre los dos dispositivos. */
+function applySyncedWallpaper(wallpaperURL) {
+  const nextUrl = String(wallpaperURL || "");
+  if (currentWallpaperPreviewUrl) {
+    URL.revokeObjectURL(currentWallpaperPreviewUrl);
+    currentWallpaperPreviewUrl = "";
+  }
+  customization.wallpaper = nextUrl;
   applyCustomization();
-  saveCustomization(); // caché visual local; Firebase sigue siendo la fuente maestra.
+}
+
+window.addEventListener("rolitas:wallpaper-saved", event => {
+  applySyncedWallpaper(event.detail?.wallpaperURL || "");
+});
+
+window.addEventListener("rolitas:wallpaper-cleared", () => {
+  applySyncedWallpaper("");
 });
 
 wallpaperUpload?.addEventListener("change", event => {
@@ -1277,13 +1293,12 @@ wallpaperUpload?.addEventListener("change", event => {
           alert("No se pudo preparar la imagen de fondo.");
           return;
         }
-        const previewURL = URL.createObjectURL(blob);
-        customization.wallpaper = previewURL;
+        if (currentWallpaperPreviewUrl) URL.revokeObjectURL(currentWallpaperPreviewUrl);
+        currentWallpaperPreviewUrl = URL.createObjectURL(blob);
+        customization.wallpaper = currentWallpaperPreviewUrl;
         applyCustomization();
-        saveCustomization();
 
-        // chat.js sube el archivo a Firebase Storage y guarda wallpaperURL
-        // en profiles/{uid}; no dependemos solo del almacenamiento del navegador.
+        // chat.js guarda el archivo privado en Storage y su ruta en profiles/{uid}.
         window.dispatchEvent(new CustomEvent("rolitas:wallpaper-selected", {
           detail: { blob, contentType: "image/jpeg" }
         }));
@@ -1496,6 +1511,10 @@ resetCustomizationButton?.addEventListener("click", async () => {
 
   applyCustomization();
   saveCustomization();
+
+  // Quitar el fondo también del perfil Firebase para que no reaparezca
+  // al volver a iniciar sesión o abrir la app en otro dispositivo.
+  window.dispatchEvent(new CustomEvent("rolitas:wallpaper-remove"));
 
   if (wallpaperUpload) {
     wallpaperUpload.value = "";
