@@ -918,28 +918,27 @@ updateUnreadBadge(unreadCount);
     @media(prefers-reduced-motion:reduce){#rolitas-message-toast{animation:none}}
 
     #rolitas-webpush-prompt{
-      position:relative;z-index:5;width:calc(100% - 20px);max-width:520px;
-      display:grid;grid-template-columns:42px minmax(0,1fr);align-items:center;gap:11px;
-      margin:10px auto 12px;padding:13px 14px;box-sizing:border-box;
-      border:1px solid rgba(226,154,199,.28);border-radius:17px;
-      background:radial-gradient(circle at 0 0,rgba(211,112,174,.20),transparent 48%),linear-gradient(135deg,rgba(43,31,48,.98),rgba(25,25,37,.98));
-      color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.07);
-      font-family:inherit;animation:rolitasPromptIn .48s cubic-bezier(.2,.8,.2,1) both;
-      overflow:hidden;isolation:isolate;
+      position:relative!important;z-index:6!important;width:calc(100% - 20px)!important;
+      max-width:520px!important;box-sizing:border-box!important;
+      display:grid!important;grid-template-columns:36px minmax(0,1fr) 28px!important;
+      align-items:center!important;gap:9px!important;margin:9px auto 11px!important;
+      padding:10px 11px!important;border:1px solid rgba(202,116,170,.24)!important;
+      border-radius:15px!important;background:linear-gradient(135deg,#fff8fc,#f8eaf3)!important;
+      color:#493447!important;box-shadow:0 5px 16px rgba(90,45,75,.09)!important;
+      font-family:inherit!important;overflow:hidden!important;isolation:isolate;
+      animation:rolitasPromptIn .3s ease-out both;
     }
-    #rolitas-webpush-prompt::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:linear-gradient(180deg,#f2a4d2,#9b70cf);opacity:.9}
     #rolitas-webpush-prompt[hidden]{display:none!important}
-    #rolitas-webpush-prompt .rolitas-push-icon{width:42px;height:42px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.13);border-radius:14px;background:linear-gradient(145deg,#d978b3,#8852a5);font-size:19px;box-shadow:0 5px 15px rgba(183,91,157,.25);animation:rolitasBellFloat 2.8s ease-in-out infinite}
-    #rolitas-webpush-prompt .rolitas-push-content{min-width:0}
-    #rolitas-webpush-prompt strong{display:block;margin:1px 0 5px;font-size:12px;font-weight:850;letter-spacing:.01em}
-    #rolitas-webpush-prompt .rolitas-push-description{margin:0;color:rgba(255,255,255,.73);font-size:10px;line-height:1.5}
-    #rolitas-webpush-prompt .rolitas-push-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
-    #rolitas-webpush-prompt button{min-height:32px;padding:0 12px;border:0;border-radius:10px;font-family:inherit;font-size:10px;font-weight:750;cursor:pointer;transition:transform .18s ease,filter .18s ease,background .18s ease}
-    #rolitas-webpush-prompt button:active{transform:scale(.97)}
-    #rolitas-webpush-prompt button:disabled{opacity:.65;cursor:wait}
-    #rolitas-webpush-prompt .rolitas-push-allow{background:linear-gradient(135deg,#e28bc1,#a76ac0);color:#fff;box-shadow:0 4px 12px rgba(193,103,166,.22)}
-    #rolitas-webpush-prompt .rolitas-push-later{background:rgba(255,255,255,.08);color:rgba(255,255,255,.78)}
-    #rolitas-webpush-prompt .rolitas-push-feedback{grid-column:1/-1;min-height:0;margin:0;color:#f1bfdc;font-size:10px;line-height:1.4}
+    #rolitas-webpush-prompt .rolitas-push-icon{width:36px;height:36px;display:grid;place-items:center;border-radius:12px;background:#f5dce9;color:#b34e88;font-size:16px}
+    #rolitas-webpush-prompt .rolitas-push-content{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+    #rolitas-webpush-prompt .rolitas-push-content strong{display:block;margin:0;color:#493447;font-size:11px;font-weight:800;line-height:1.3}
+    #rolitas-webpush-prompt .rolitas-push-description{margin:0;color:#806d7d;font-size:9px;line-height:1.4}
+    #rolitas-webpush-prompt .rolitas-push-allow{min-height:27px;margin-top:3px;padding:0 10px;border:0;border-radius:9px;background:linear-gradient(135deg,#d96ba9,#a64d88);color:#fff;font-family:inherit;font-size:9px;font-weight:800;cursor:pointer}
+    #rolitas-webpush-prompt .rolitas-push-close{width:27px;height:27px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:rgba(112,75,101,.08);color:#84677b;font-size:19px;line-height:1;cursor:pointer}
+    #rolitas-webpush-prompt .rolitas-push-feedback{grid-column:1/-1;min-height:0;margin:0;color:#a34b7f;font-size:9px;line-height:1.4}
+    #rolitas-webpush-prompt button:disabled{opacity:.6;cursor:wait}
+    @media(max-width:520px){#rolitas-webpush-prompt{width:calc(100% - 16px)!important;margin:7px auto 9px!important;padding:9px!important;gap:8px!important}}
+    @media(prefers-reduced-motion:reduce){#rolitas-webpush-prompt{animation:none!important}}
     @keyframes rolitasPromptIn{from{opacity:0;transform:translateY(13px) scale(.975);filter:blur(3px)}to{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}}
     @keyframes rolitasBellFloat{0%,100%{transform:translateY(0) rotate(0)}45%{transform:translateY(-2px) rotate(-7deg)}60%{transform:translateY(0) rotate(6deg)}}
     @media(max-width:520px){#rolitas-webpush-prompt{width:calc(100% - 16px);margin:8px auto 10px;padding:11px 12px;gap:9px}}
@@ -966,24 +965,25 @@ updateUnreadBadge(unreadCount);
   const pushPrompt = document.createElement("aside");
   pushPrompt.id = "rolitas-webpush-prompt";
   pushPrompt.hidden = true;
-  pushPrompt.setAttribute("aria-label", "Activar notificaciones del sitio");
+  pushPrompt.setAttribute("aria-label", "Activar notificaciones");
   pushPrompt.innerHTML = `
-    <span class="rolitas-push-icon" aria-hidden="true">🔔</span>
+    <span class="rolitas-push-icon" aria-hidden="true"><i class="fa-regular fa-bell"></i></span>
     <div class="rolitas-push-content">
-      <strong>Recibe nuestros mensajes</strong>
-      <p class="rolitas-push-description">Que no se te escape ningún mensaje. Recibe avisos incluso cuando salgas del chat.</p>
-      <div class="rolitas-push-actions">
-        <button type="button" class="rolitas-push-allow">Permitir notificaciones</button>
-        <button type="button" class="rolitas-push-later">Ahora no</button>
-      </div>
+      <strong>Que no se te escape ningún mensaje</strong>
+      <p class="rolitas-push-description">Activa las notificaciones para enterarte cuando te escriban, incluso si sales de la página.</p>
+      <button type="button" class="rolitas-push-allow">Activar notificaciones</button>
     </div>
+    <button type="button" class="rolitas-push-close" aria-label="Cerrar invitación" title="Cerrar">×</button>
     <p class="rolitas-push-feedback" role="status" aria-live="polite"></p>`;
-  // La invitación se integra en la propia conversación, no como un popup
-  // flotante fuera del chat. Se coloca al inicio del área del chat.
-  const chatPromptHost = $("#chat-room") || getScreen("messages") || phoneScreen;
+  // La invitación vive dentro de la pantalla de Mensajes, sin tapar
+  // la conversación ni quedarse fija sobre la lista de mensajes.
+  // Insertar en la pantalla completa de Mensajes: #chat-room puede estar
+  // oculto mientras se completa el perfil inicial.
+  const chatPromptHost = getScreen("messages") || phoneScreen;
   if (chatPromptHost) chatPromptHost.prepend(pushPrompt);
 
   let promptDismissed = false;
+
   let toastTimer = null;
   let lastNotificationId = "";
   let notificationRegistration = null;
@@ -1002,9 +1002,13 @@ updateUnreadBadge(unreadCount);
   }
 
   function syncPushPrompt() {
+    const supported = "Notification" in window && "serviceWorker" in navigator;
     const canAsk = rolitasAuthenticated && currentApp === "messages" &&
-      ("Notification" in window) && Notification.permission === "default";
+      supported && Notification.permission === "default";
     pushPrompt.hidden = !canAsk || promptDismissed;
+    pushPrompt.dataset.authenticated = String(rolitasAuthenticated);
+    pushPrompt.dataset.permission = supported ? Notification.permission : "unsupported";
+    return !pushPrompt.hidden;
   }
   window.syncRolitasPushPrompt = syncPushPrompt;
 
@@ -1030,7 +1034,7 @@ updateUnreadBadge(unreadCount);
       if (permission === "granted") {
         const registration = await getNotificationRegistration();
         feedback.textContent = registration
-          ? "¡Permiso activado en este dispositivo!"
+          ? "Permiso concedido. La entrega en segundo plano requiere terminar la configuración del servicio push."
           : "Permiso concedido. No se pudo preparar el servicio en segundo plano.";
         pushPrompt.hidden = true;
       } else if (permission === "denied") {
@@ -1044,12 +1048,12 @@ updateUnreadBadge(unreadCount);
       feedback.textContent = "No se pudo activar. Inténtalo desde el navegador.";
     } finally {
       allowButton.disabled = false;
-      allowButton.textContent = "Permitir notificaciones";
+      allowButton.textContent = "Activar notificaciones";
     }
   }
 
   pushPrompt.querySelector(".rolitas-push-allow").addEventListener("click", requestWebsiteNotifications);
-  pushPrompt.querySelector(".rolitas-push-later").addEventListener("click", () => {
+  pushPrompt.querySelector(".rolitas-push-close").addEventListener("click", () => {
     promptDismissed = true;
     pushPrompt.hidden = true;
   });
@@ -1057,6 +1061,10 @@ updateUnreadBadge(unreadCount);
   window.addEventListener("rolitas:auth-state", () => {
     syncPushPrompt();
   });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) syncPushPrompt();
+  });
+  window.addEventListener("focus", syncPushPrompt);
 
   function openMessages() {
     toast.hidden = true;
@@ -1213,6 +1221,16 @@ function loadCustomization() {
   applyCustomization();
 }
 
+/* El fondo sincronizado del perfil de Firebase prevalece sobre la copia local.
+   Así se recupera al borrar caché o iniciar sesión desde otro dispositivo. */
+window.addEventListener("rolitas:profile-updated", event => {
+  const wallpaperURL = String(event.detail?.profile?.wallpaperURL || "");
+  if (!wallpaperURL) return;
+  customization.wallpaper = wallpaperURL;
+  applyCustomization();
+  saveCustomization(); // caché visual local; Firebase sigue siendo la fuente maestra.
+});
+
 wallpaperUpload?.addEventListener("change", event => {
   const file = event.target.files?.[0];
 
@@ -1251,13 +1269,22 @@ wallpaperUpload?.addEventListener("change", event => {
         canvas.height
       );
 
-      customization.wallpaper = canvas.toDataURL(
-        "image/jpeg",
-        0.78
-      );
+      canvas.toBlob(blob => {
+        if (!blob) {
+          alert("No se pudo preparar la imagen de fondo.");
+          return;
+        }
+        const previewURL = URL.createObjectURL(blob);
+        customization.wallpaper = previewURL;
+        applyCustomization();
+        saveCustomization();
 
-      applyCustomization();
-      saveCustomization();
+        // chat.js sube el archivo a Firebase Storage y guarda wallpaperURL
+        // en profiles/{uid}; no dependemos solo del almacenamiento del navegador.
+        window.dispatchEvent(new CustomEvent("rolitas:wallpaper-selected", {
+          detail: { blob, contentType: "image/jpeg" }
+        }));
+      }, "image/jpeg", 0.78);
     };
 
     image.onerror = () => {

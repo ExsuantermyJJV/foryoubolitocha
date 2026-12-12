@@ -176,6 +176,35 @@ window.rolitasFirebase = Object.freeze({
 
 const storage = getStorage(app);
 
+/* Fondo de pantalla sincronizado por usuario.
+   La URL persistente se guarda en profiles/{uid}. */
+window.addEventListener("rolitas:wallpaper-selected", async event => {
+  const user = auth.currentUser;
+  const blob = event.detail?.blob;
+  if (!user || !isAllowedChatUser(user) || !(blob instanceof Blob)) return;
+  try {
+    const fileRef = storageRef(storage, `profiles/${user.uid}/wallpaper.jpg`);
+    await uploadBytes(fileRef, blob, {
+      contentType: event.detail?.contentType || "image/jpeg",
+      cacheControl: "public,max-age=3600"
+    });
+    const wallpaperURL = await getDownloadURL(fileRef);
+    await setDoc(doc(db, "profiles", user.uid), {
+      uid: user.uid,
+      wallpaperURL,
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-saved", {
+      detail: { wallpaperURL }
+    }));
+  } catch (error) {
+    console.error("No se pudo sincronizar el fondo de pantalla:", error);
+    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-error", {
+      detail: { message: error?.message || "No se pudo guardar el fondo en la nube." }
+    }));
+  }
+});
+
 const realtimeDb = getDatabase(
 
   app,
@@ -1133,6 +1162,10 @@ function ensureViewOnceViewer() {
   style.textContent = `
     .rolitas-view-once-overlay{position:fixed;inset:0;z-index:1000000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:64px 18px 28px;box-sizing:border-box;background:radial-gradient(ellipse at 50% 42%,#211525 0%,#100c14 48%,#08070b 100%);color:#fff}
     .rolitas-view-once-overlay[hidden]{display:none!important}
+    .rolitas-view-once-overlay,.rolitas-view-once-overlay *{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent}
+    .rolitas-view-once-overlay.is-protected-blackout{background:#000!important}
+    .rolitas-view-once-overlay.is-protected-blackout *{visibility:hidden!important}
+    @media print{.rolitas-view-once-overlay{display:none!important}}
     .rolitas-view-once-media-host{display:flex;align-items:center;justify-content:center;width:100%;height:100%;min-height:0}
     .rolitas-view-once-overlay .rolitas-once-media{display:block;width:auto;height:auto;max-width:min(94vw,1100px);max-height:calc(100dvh - 150px);object-fit:contain;border-radius:16px;background:#100d13;box-shadow:0 18px 65px rgba(0,0,0,.48);-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
     .rolitas-view-once-overlay video{width:min(94vw,900px);max-height:calc(100dvh - 150px);background:#000}
@@ -1186,24 +1219,74 @@ function ensureViewOnceViewer() {
 
   close.addEventListener("click", closeViewer);
 
-  // Protección disuasoria del navegador: cerrar el visor al perder foco,
-  // cambiar de pestaña o recibir Impr Pant. No bloquea capturas nativas.
-  const protectVisibleContent = () => {
+  // Protección reforzada de mejor esfuerzo para contenido de visualización única.
+  // IMPORTANTE: una web no puede interceptar todos los atajos del SO ni las
+  // capturas nativas; estos eventos solo cubren los casos que el navegador expone.
+  const protectVisibleContent = (reason = "focus-lost") => {
     if (!viewOnceOverlay || viewOnceOverlay.hidden) return;
-    closeViewer();
-  };
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) protectVisibleContent();
-  });
-  window.addEventListener("blur", protectVisibleContent);
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "PrintScreen" && viewOnceOverlay && !viewOnceOverlay.hidden) {
-      event.preventDefault();
-      protectVisibleContent();
+    // Cubrir primero el contenido y después destruir el recurso del visor.
+    // Esto reduce la ventana en la que la imagen podría seguir visible.
+    viewOnceOverlay.classList.add("is-protected-blackout");
+    const media = mediaHost.querySelector("img,video");
+    if (media) {
+      media.style.visibility = "hidden";
+      media.removeAttribute("src");
+      if (media.tagName === "VIDEO") { try { media.pause(); media.load(); } catch (_) {} }
     }
+    closeViewer();
+    viewOnceOverlay.classList.remove("is-protected-blackout");
+    // Evento interno opcional para auditoría/telemetría local; no contiene la foto.
+    window.dispatchEvent(new CustomEvent("rolitas:view-once-protected", { detail: { reason } }));
+  };
+
+  const isViewOnceOpen = () => Boolean(viewOnceOverlay && !viewOnceOverlay.hidden);
+  const handleCaptureShortcut = (event) => {
+    if (!isViewOnceOpen()) return;
+    const key = String(event.key || "").toLowerCase();
+    const code = String(event.code || "").toLowerCase();
+    const printScreen = key === "printscreen" || code === "printscreen";
+    // Atajos conocidos en Windows/macOS/Linux. Muchos son interceptados por
+    // el sistema antes de llegar a la página, por lo que esto no es garantía.
+    const modifier = event.metaKey || event.ctrlKey;
+    const macScreenshot = event.metaKey && event.shiftKey && ["3", "4", "5"].includes(key);
+    const snippingShortcut = event.metaKey && event.shiftKey && key === "s";
+    const browserDevTools = key === "f12" || (event.ctrlKey && event.shiftKey && ["i", "j", "c"].includes(key));
+    const copyShortcut = modifier && key === "c";
+    if (printScreen || macScreenshot || snippingShortcut || browserDevTools || copyShortcut) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+      protectVisibleContent(printScreen ? "print-screen" : "capture-or-inspection-shortcut");
+    }
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) protectVisibleContent("document-hidden");
   }, true);
-  viewOnceOverlay.addEventListener("contextmenu", (event) => event.preventDefault());
-  viewOnceOverlay.addEventListener("dragstart", (event) => event.preventDefault());
+  window.addEventListener("blur", () => protectVisibleContent("window-blur"), true);
+  window.addEventListener("pagehide", () => protectVisibleContent("pagehide"), true);
+  window.addEventListener("beforeunload", () => protectVisibleContent("beforeunload"), true);
+  document.addEventListener("freeze", () => protectVisibleContent("page-freeze"), true);
+  document.addEventListener("webkitfullscreenchange", () => {
+    if (!document.webkitFullscreenElement) protectVisibleContent("fullscreen-exit");
+  }, true);
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement) protectVisibleContent("fullscreen-exit");
+  }, true);
+  window.addEventListener("beforeprint", () => protectVisibleContent("print-dialog"), true);
+  document.addEventListener("keydown", handleCaptureShortcut, true);
+  document.addEventListener("keyup", handleCaptureShortcut, true);
+  ["contextmenu", "dragstart", "copy", "cut", "selectstart"].forEach((eventName) => {
+    viewOnceOverlay.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  });
+  viewOnceOverlay.addEventListener("touchstart", (event) => {
+    // No permite mantener pulsada/arrastrar la foto para invocar acciones del navegador.
+    if (event.touches && event.touches.length > 1) event.preventDefault();
+  }, { passive: false, capture: true });
+  viewOnceOverlay.addEventListener("gesturestart", (event) => event.preventDefault(), { passive: false });
 
   viewOnceOverlay.append(close, mediaHost, caption);
   document.body.appendChild(viewOnceOverlay);
@@ -1353,6 +1436,11 @@ function createAttachmentElement(attachment, messageId, senderUid) {
   const isImageOrVideo = type.startsWith("image/") || type.startsWith("video/");
 
   if (attachment?.viewOnce && isImageOrVideo) {
+    // Carga los estilos de la tarjeta desde el primer render del mensaje.
+    // Antes solo se inyectaban al abrir el visor, por eso la tarjeta aparecía
+    // sin flexbox y el icono, título y estado quedaban pegados en una línea.
+    ensureViewOnceViewer();
+
     const isSender = senderUid === currentUser?.uid;
     const viewed = Boolean(attachment.viewedBy?.[currentUser?.uid]);
     const card = document.createElement("button");
@@ -1530,6 +1618,10 @@ function installChatProfileStyles() {
     .rolitas-profile-form input[type=text]{width:100%;box-sizing:border-box;min-height:43px;padding:10px 12px;border:1px solid var(--profile-input-border,#ead4e1);border-radius:11px;background:var(--profile-input-bg,#fff);color:var(--profile-text,#493747);font:inherit;font-size:13px;outline:none}
     .rolitas-profile-form input[type=text]:focus{border-color:#c77ca5;box-shadow:0 0 0 3px #c77ca51c}
     .rolitas-profile-photo-label{display:flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 12px;border:1px solid var(--profile-input-border,#e5c4d7);border-radius:11px;background:var(--profile-input-bg,#fff);color:var(--profile-action,#99527b);font-size:12px;font-weight:700;cursor:pointer}
+    .rolitas-edit-photo-preview{display:flex;flex-direction:column;align-items:center;gap:7px;margin:4px 0 8px;padding:14px 10px 12px;border:1px solid var(--profile-input-border,#ead4e1);border-radius:15px;background:linear-gradient(145deg,rgba(201,103,159,.07),rgba(149,82,143,.04));text-align:center}
+    .rolitas-edit-photo-preview img{display:block;width:104px;height:104px;object-fit:cover;border-radius:50%;border:3px solid var(--profile-avatar-border,#fff);box-shadow:0 5px 18px rgba(90,45,80,.18);cursor:zoom-in}
+    .rolitas-edit-photo-preview img:focus-visible{outline:3px solid #c9679f;outline-offset:4px}
+    .rolitas-edit-photo-preview small{font-size:10px;line-height:1.4;color:var(--profile-muted,#9a8494)}
     .rolitas-profile-hint{font-size:10px;color:var(--profile-muted,#9a8494)}
     .rolitas-profile-remove-photo{min-height:36px;padding:7px 11px;border:1px solid var(--profile-input-border,#ead4e1);border-radius:10px;background:transparent;color:var(--profile-action,#99527b);font-size:11px;font-weight:700;cursor:pointer}
     .rolitas-profile-remove-photo:active{transform:scale(.98)}
@@ -1645,6 +1737,32 @@ function setupProfileSettingsEditor() {
   close.addEventListener("click", closeProfileEditModal);
   modalHead.append(title, close);
 
+  // Vista previa de la foto propia dentro del editor; tocarla la amplía en el visor.
+  const photoPreview = document.createElement("div");
+  photoPreview.className = "rolitas-edit-photo-preview";
+  const photoPreviewImage = document.createElement("img");
+  photoPreviewImage.id = "rolitas-edit-photo-preview-image";
+  photoPreviewImage.alt = "Mi foto de perfil. Toca para ampliar";
+  photoPreviewImage.src = profileSettingsAvatar?.currentSrc || profileSettingsAvatar?.src || DEFAULT_PROFILE_PHOTO;
+  photoPreviewImage.tabIndex = 0;
+  photoPreviewImage.setAttribute("role", "button");
+  photoPreviewImage.setAttribute("aria-label", "Ampliar mi foto de perfil");
+  const photoPreviewHint = document.createElement("small");
+  photoPreviewHint.textContent = "Tu foto de perfil · Tócala para verla ampliada";
+  const openOwnPhotoPreview = () => openRolitasPhotoViewer(photoPreviewImage.currentSrc || photoPreviewImage.src, "Mi foto de perfil");
+  photoPreviewImage.addEventListener("click", openOwnPhotoPreview);
+  photoPreviewImage.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openOwnPhotoPreview();
+    }
+  });
+  photoPreview.append(photoPreviewImage, photoPreviewHint);
+  const photoLabelForPreview = profileForm.querySelector('label[for="rolitas-profile-photo"]');
+  if (photoLabelForPreview) photoLabelForPreview.insertAdjacentElement("beforebegin", photoPreview);
+  else if (profilePhotoInput) profilePhotoInput.insertAdjacentElement("beforebegin", photoPreview);
+  else profileForm.appendChild(photoPreview);
+
   // Opción explícita para quitar la foto personalizada y volver a img/foto.jpg.
   if (profilePhotoInput && !document.getElementById("rolitas-profile-remove-photo")) {
     const removePhotoButton = document.createElement("button");
@@ -1685,6 +1803,72 @@ function setupProfileSettingsEditor() {
 function setProfilePhotoPreview(url) {
   const safeUrl = url || DEFAULT_PROFILE_PHOTO;
   if (profileSettingsAvatar) profileSettingsAvatar.src = safeUrl;
+  const editorPreview = document.getElementById("rolitas-edit-photo-preview-image");
+  if (editorPreview) editorPreview.src = safeUrl;
+}
+
+/* Visor de fotos dentro de la misma página (sin abrir pestañas nuevas). */
+function openRolitasPhotoViewer(url, alt = "Foto de perfil") {
+  if (!url) return;
+  let viewer = document.getElementById("rolitas-photo-viewer");
+  if (!viewer) {
+    viewer = document.createElement("div");
+    viewer.id = "rolitas-photo-viewer";
+    viewer.className = "rolitas-photo-viewer";
+    viewer.hidden = true;
+    viewer.innerHTML = `
+      <button type="button" class="rolitas-photo-viewer-close" aria-label="Cerrar">×</button>
+      <img class="rolitas-photo-viewer-image" alt="Foto de perfil ampliada">
+    `;
+    document.body.appendChild(viewer);
+    viewer.querySelector(".rolitas-photo-viewer-close").addEventListener("click", () => {
+      viewer.hidden = true;
+      document.body.classList.remove("rolitas-photo-viewer-open");
+    });
+    viewer.addEventListener("click", event => {
+      if (event.target === viewer) {
+        viewer.hidden = true;
+        document.body.classList.remove("rolitas-photo-viewer-open");
+      }
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !viewer.hidden) {
+        viewer.hidden = true;
+        document.body.classList.remove("rolitas-photo-viewer-open");
+      }
+    });
+    const style = document.createElement("style");
+    style.id = "rolitas-photo-viewer-styles";
+    style.textContent = `
+      .rolitas-photo-viewer{position:fixed;inset:0;z-index:110000;display:grid;place-items:center;padding:24px;background:rgba(8,5,12,.88);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+      .rolitas-photo-viewer[hidden]{display:none!important}
+      .rolitas-photo-viewer-image{display:block;max-width:min(88vw,560px);max-height:78vh;width:auto;height:auto;object-fit:contain;border-radius:18px;box-shadow:0 18px 60px rgba(0,0,0,.4)}
+      .rolitas-photo-viewer-close{position:absolute;top:max(18px,env(safe-area-inset-top));right:18px;width:42px;height:42px;border:1px solid rgba(255,255,255,.25);border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:29px;line-height:1;cursor:pointer}
+      .rolitas-photo-viewer-open{overflow:hidden}
+    `;
+    document.head.appendChild(style);
+  }
+  const image = viewer.querySelector(".rolitas-photo-viewer-image");
+  image.src = url;
+  image.alt = alt;
+  viewer.hidden = false;
+  document.body.classList.add("rolitas-photo-viewer-open");
+} 
+
+if (profileSettingsAvatar) {
+  profileSettingsAvatar.style.cursor = "zoom-in";
+  profileSettingsAvatar.setAttribute("role", "button");
+  profileSettingsAvatar.setAttribute("tabindex", "0");
+  profileSettingsAvatar.setAttribute("aria-label", "Ampliar mi foto de perfil");
+  profileSettingsAvatar.addEventListener("click", () =>
+    openRolitasPhotoViewer(profileSettingsAvatar.currentSrc || profileSettingsAvatar.src, "Mi foto de perfil")
+  );
+  profileSettingsAvatar.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      profileSettingsAvatar.click();
+    }
+  });
 }
 
 
@@ -1828,6 +2012,11 @@ function openPeerProfileModal() {
   if (image) {
     image.src = peerProfile?.photoURL || DEFAULT_PROFILE_PHOTO;
     image.alt = `Foto de ${peerProfile?.displayName || "contacto"}`;
+    image.style.cursor = "zoom-in";
+    image.onclick = () => openRolitasPhotoViewer(
+      peerProfile?.photoURL || DEFAULT_PROFILE_PHOTO,
+      `Foto de ${peerProfile?.displayName || "contacto"}`
+    );
   }
   if (title) title.textContent = peerProfile?.displayName || "Perfil";
   if (input) input.value = peerNickname;
@@ -1929,9 +2118,16 @@ if (profilePhotoInput) {
     selectedProfilePhoto = file;
     removeProfilePhoto = false;
     const previewUrl = URL.createObjectURL(file);
-    if (profileSettingsAvatar) profileSettingsAvatar.src = previewUrl;
+    setProfilePhotoPreview(previewUrl);
     if (profileFeedback) profileFeedback.textContent = "Foto seleccionada. Guarda los cambios para publicarla.";
   });
+}
+
+if (onboardingAvatar) {
+  onboardingAvatar.style.cursor = "zoom-in";
+  onboardingAvatar.addEventListener("click", () =>
+    openRolitasPhotoViewer(onboardingAvatar.currentSrc || onboardingAvatar.src, "Mi foto de perfil")
+  );
 }
 
 if (onboardingPhotoInput) {
@@ -1948,7 +2144,10 @@ if (onboardingPhotoInput) {
       onboardingPhotoInput.value = "";
       return;
     }
-    if (onboardingAvatar) onboardingAvatar.src = URL.createObjectURL(file);
+    if (onboardingAvatar) {
+      onboardingAvatar.src = URL.createObjectURL(file);
+      onboardingAvatar.style.cursor = "zoom-in";
+    }
     if (onboardingFeedback) onboardingFeedback.textContent = "Foto seleccionada.";
   });
 }

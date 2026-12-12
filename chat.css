@@ -2024,22 +2024,14 @@
 
 }
 
+
 /* ==========================================
    FIX SAFARI iOS — EVITAR ZOOM AL ESCRIBIR
+   Solo afecta el campo de mensaje; conserva
+   los tamaños originales del login y formularios.
    ========================================== */
 
-#chat-message-input,
-#chat-login input,
-#chat-register input,
-#rolitas-profile-form input,
-#rolitas-onboarding-form input {
-    font-size: 16px !important;
-}
-
-/* Evitar que Safari cambie el tamaño del texto */
-.firebase-chat input,
-.firebase-chat textarea,
-.firebase-chat select {
-    font-size: 16px !important;
-    -webkit-text-size-adjust: 100%;
+#chat-message-input {
+  font-size: 16px !important;
+  -webkit-text-size-adjust: 100%;
 }
