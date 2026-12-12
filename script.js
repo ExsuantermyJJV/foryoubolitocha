@@ -1154,6 +1154,9 @@ const defaultCustomization = {
 };
 
 let customization = { ...defaultCustomization };
+// El estado del fondo permanece sin resolver hasta que chat.js confirma
+// wallpaperPath en el perfil. Así no borramos el fondo durante el arranque.
+let wallpaperStateResolved = false;
 // URL temporal que representa el último fondo confirmado por Firebase.
 let lastSavedWallpaperURL = "";
 
@@ -1191,7 +1194,9 @@ function applyCustomization() {
         `url("${customization.wallpaper}")`;
 
       wallpaperElement.classList.add("has-wallpaper");
-    } else {
+    } else if (wallpaperStateResolved) {
+      // Solo limpiar cuando Firebase confirme que el usuario quitó el fondo
+      // o que su perfil realmente no tiene wallpaperPath.
       wallpaperElement.style.backgroundImage = "";
       wallpaperElement.classList.remove("has-wallpaper");
     }
@@ -1232,12 +1237,14 @@ function loadCustomization() {
 window.addEventListener("rolitas:wallpaper-saved", event => {
   const wallpaperURL = String(event.detail?.wallpaperURL || "");
   if (!wallpaperURL) return;
+  wallpaperStateResolved = true;
   lastSavedWallpaperURL = wallpaperURL;
   customization.wallpaper = wallpaperURL;
   applyCustomization();
 });
 
 window.addEventListener("rolitas:wallpaper-cleared", () => {
+  wallpaperStateResolved = true;
   lastSavedWallpaperURL = "";
   customization.wallpaper = "";
   applyCustomization();
@@ -1246,6 +1253,7 @@ window.addEventListener("rolitas:wallpaper-cleared", () => {
 
 window.addEventListener("rolitas:wallpaper-error", event => {
   console.error("No se pudo guardar el fondo:", event.detail?.message || "Error desconocido");
+  wallpaperStateResolved = Boolean(lastSavedWallpaperURL);
   customization.wallpaper = lastSavedWallpaperURL;
   applyCustomization();
   alert(event.detail?.message || "No se pudo guardar el fondo en Firebase. Inténtalo de nuevo.");
@@ -1295,6 +1303,7 @@ wallpaperUpload?.addEventListener("change", event => {
           return;
         }
         const previewURL = URL.createObjectURL(blob);
+        wallpaperStateResolved = true;
         customization.wallpaper = previewURL;
         applyCustomization();
 

@@ -486,12 +486,16 @@ async function deleteUserWallpaperCache(uid) {
 
 function publishWallpaperBlob(blob, path) {
   const oldUrl = privateProfileUrlCache.get(path);
-  if (oldUrl) URL.revokeObjectURL(oldUrl);
   const wallpaperURL = URL.createObjectURL(blob);
   privateProfileUrlCache.set(path, wallpaperURL);
+
+  // script.js aplica primero la URL nueva al fondo. Solo después revocamos
+  // la anterior para evitar un frame en blanco durante el reemplazo.
   window.dispatchEvent(new CustomEvent("rolitas:wallpaper-saved", {
     detail: { wallpaperURL, wallpaperPath: path }
   }));
+
+  if (oldUrl && oldUrl !== wallpaperURL) URL.revokeObjectURL(oldUrl);
 }
 
 async function dispatchPrivateWallpaper(path) {
