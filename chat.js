@@ -74,7 +74,7 @@ import {
 
   uploadBytes,
 
-  getDownloadURL
+  getBytes
 
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js";
 
@@ -219,29 +219,86 @@ function clearPrivateChatMediaCache() {
   privateMediaPromiseCache.clear();
 }
 
-/* Fondo de pantalla sincronizado por usuario.
-   La URL persistente se guarda en profiles/{uid}. */
+// Avatares y fondos también se descargan con la sesión autenticada.
+// Firestore almacena rutas (photoPath / wallpaperPath), nunca download URLs.
+const privateProfileUrlCache = new Map();
+const privateProfilePromiseCache = new Map();
+
+async function getPrivateProfileMediaUrl(storagePath) {
+  if (!currentUser || !isAllowedChatUser(currentUser)) {
+    throw new Error("Debes iniciar sesión con una cuenta autorizada.");
+  }
+  if (typeof storagePath !== "string" || !storagePath.startsWith("profiles/")) {
+    throw new Error("La ruta del perfil no es válida.");
+  }
+  const parts = storagePath.split("/");
+  if (parts.length !== 3 || !Object.prototype.hasOwnProperty.call(CHAT_ALLOWED_USERS, parts[1])) {
+    throw new Error("La ruta del perfil no está autorizada.");
+  }
+  const cached = privateProfileUrlCache.get(storagePath);
+  if (cached) return cached;
+  let pending = privateProfilePromiseCache.get(storagePath);
+  if (!pending) {
+    pending = (async () => {
+      const fileRef = storageRef(storage, storagePath);
+      const bytes = await getBytes(fileRef);
+      const objectUrl = URL.createObjectURL(new Blob([bytes]));
+      privateProfileUrlCache.set(storagePath, objectUrl);
+      return objectUrl;
+    })();
+    privateProfilePromiseCache.set(storagePath, pending);
+  }
+  try { return await pending; }
+  finally { privateProfilePromiseCache.delete(storagePath); }
+}
+
+function clearPrivateProfileMediaCache() {
+  for (const objectUrl of privateProfileUrlCache.values()) URL.revokeObjectURL(objectUrl);
+  privateProfileUrlCache.clear();
+  privateProfilePromiseCache.clear();
+}
+
+function invalidatePrivateProfileMediaUrl(storagePath) {
+  const oldUrl = privateProfileUrlCache.get(storagePath);
+  if (oldUrl) URL.revokeObjectURL(oldUrl);
+  privateProfileUrlCache.delete(storagePath);
+  privateProfilePromiseCache.delete(storagePath);
+}
+
+async function dispatchPrivateWallpaper(path) {
+  if (!path) return;
+  try {
+    const wallpaperURL = await getPrivateProfileMediaUrl(path);
+    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-saved", {
+      detail: { wallpaperURL, wallpaperPath: path }
+    }));
+  } catch (error) {
+    console.error("No se pudo cargar el fondo privado:", error);
+  }
+}
+
+/* Fondo de pantalla privado: Firestore guarda solo wallpaperPath. */
 window.addEventListener("rolitas:wallpaper-selected", async event => {
   const user = auth.currentUser;
   const blob = event.detail?.blob;
   if (!user || !isAllowedChatUser(user) || !(blob instanceof Blob)) return;
   try {
-    const fileRef = storageRef(storage, `profiles/${user.uid}/wallpaper.jpg`);
+    const wallpaperPath = `profiles/${user.uid}/wallpaper.jpg`;
+    invalidatePrivateProfileMediaUrl(wallpaperPath);
+    const fileRef = storageRef(storage, wallpaperPath);
     await uploadBytes(fileRef, blob, {
       contentType: event.detail?.contentType || "image/jpeg",
-      cacheControl: "public,max-age=3600"
+      cacheControl: "private,no-store"
     });
-    const wallpaperURL = await getDownloadURL(fileRef);
     await setDoc(doc(db, "profiles", user.uid), {
       uid: user.uid,
-      wallpaperURL,
+      wallpaperPath,
+      wallpaperURL: null,
       updatedAt: serverTimestamp()
     }, { merge: true });
-    window.dispatchEvent(new CustomEvent("rolitas:wallpaper-saved", {
-      detail: { wallpaperURL }
-    }));
+    await dispatchPrivateWallpaper(wallpaperPath);
   } catch (error) {
-    console.error("No se pudo sincronizar el fondo de pantalla:", error);
+    console.error("No se pudo sincronizar el fondo privado:", error);
     window.dispatchEvent(new CustomEvent("rolitas:wallpaper-error", {
       detail: { message: error?.message || "No se pudo guardar el fondo en la nube." }
     }));
@@ -2257,11 +2314,25 @@ function setupProfileSettingsEditor() {
   });
 }
 
-function setProfilePhotoPreview(url) {
-  const safeUrl = url || DEFAULT_PROFILE_PHOTO;
-  if (profileSettingsAvatar) profileSettingsAvatar.src = safeUrl;
+async function setProfilePhotoPreview(photoPathOrLocalUrl) {
   const editorPreview = document.getElementById("rolitas-edit-photo-preview-image");
-  if (editorPreview) editorPreview.src = safeUrl;
+  const targets = [profileSettingsAvatar, editorPreview].filter(Boolean);
+  if (!photoPathOrLocalUrl) {
+    for (const img of targets) img.src = DEFAULT_PROFILE_PHOTO;
+    return;
+  }
+  if (/^(blob:|data:|https?:)/i.test(photoPathOrLocalUrl)) {
+    // Solo para previsualización local o imagen predeterminada; no se persiste.
+    for (const img of targets) img.src = photoPathOrLocalUrl;
+    return;
+  }
+  try {
+    const privateUrl = await getPrivateProfileMediaUrl(photoPathOrLocalUrl);
+    for (const img of targets) img.src = privateUrl;
+  } catch (error) {
+    console.error("No se pudo cargar el avatar privado:", error);
+    for (const img of targets) img.src = DEFAULT_PROFILE_PHOTO;
+  }
 }
 
 /* Visor de fotos dentro de la misma página (sin abrir pestañas nuevas). */
@@ -2493,11 +2564,15 @@ function openPeerProfileModal() {
   const title = document.getElementById("rolitas-peer-profile-title");
   const feedback = document.getElementById("rolitas-peer-nickname-feedback");
   if (image) {
-    image.src = peerProfile?.photoURL || DEFAULT_PROFILE_PHOTO;
+    image.src = DEFAULT_PROFILE_PHOTO;
+    const modalPhotoPath = peerProfile?.photoPath;
+    if (modalPhotoPath) getPrivateProfileMediaUrl(modalPhotoPath)
+      .then(url => { if (image.isConnected && peerProfile?.photoPath === modalPhotoPath) image.src = url; })
+      .catch(error => console.error("No se pudo cargar la foto privada:", error));
     image.alt = `Foto de ${peerProfile?.displayName || "contacto"}`;
     image.style.cursor = "zoom-in";
     image.onclick = () => openRolitasPhotoViewer(
-      peerProfile?.photoURL || DEFAULT_PROFILE_PHOTO,
+      image.currentSrc || image.src || DEFAULT_PROFILE_PHOTO,
       `Foto de ${peerProfile?.displayName || "contacto"}`
     );
   }
@@ -2513,7 +2588,11 @@ function renderChatPeerProfile() {
   installChatProfileStyles();
   if (peerName) peerName.textContent = getPeerVisibleName();
   if (peerAvatar) {
-    peerAvatar.src = peerProfile?.photoURL || DEFAULT_PROFILE_PHOTO;
+    peerAvatar.src = DEFAULT_PROFILE_PHOTO;
+    const peerPhotoPath = peerProfile?.photoPath;
+    if (peerPhotoPath) getPrivateProfileMediaUrl(peerPhotoPath)
+      .then(url => { if (peerAvatar.isConnected && peerProfile?.photoPath === peerPhotoPath) peerAvatar.src = url; })
+      .catch(error => console.error("No se pudo cargar el avatar privado:", error));
     peerAvatar.alt = peerProfile?.displayName ? `Foto de ${peerProfile.displayName}` : "Foto de perfil";
   }
 }
@@ -2545,7 +2624,7 @@ function startProfileSync(user) {
   // Coste de lectura deliberado: un listener de documento para el perfil propio
   // y otro para el perfil de la otra cuenta. Firestore entrega el estado inicial
   // y solo vuelve a facturar lecturas cuando esos documentos cambian.
-  // No se llama getDownloadURL() al entrar: photoURL ya está guardada en Firestore.
+  // Los avatares se descargan desde photoPath mediante Firebase Auth; nunca se usan URL tokenizadas.
   stopProfileSync();
   if (!user) return;
   if (room) room.hidden = true;
@@ -2554,11 +2633,12 @@ function startProfileSync(user) {
   peerNickname = loadPeerNickname();
   stopOwnProfileListener = onSnapshot(doc(db, "profiles", user.uid), snapshot => {
     ownProfile = snapshot.exists() ? snapshot.data() : null;
+    if (ownProfile?.wallpaperPath) dispatchPrivateWallpaper(ownProfile.wallpaperPath);
     const profileReady = Boolean(ownProfile?.displayName);
     if (room) room.hidden = !profileReady;
     if (profileOnboarding) profileOnboarding.hidden = profileReady;
     if (profileNameInput && !profileNameInput.matches(":focus")) profileNameInput.value = ownProfile?.displayName || "";
-    setProfilePhotoPreview(ownProfile?.photoURL || DEFAULT_PROFILE_PHOTO);
+    setProfilePhotoPreview(ownProfile?.photoPath || null);
     if (profileReady) {
       if (onboardingFeedback) onboardingFeedback.textContent = "";
       if (profileFeedback) profileFeedback.textContent = "";
@@ -2682,22 +2762,26 @@ if (onboardingForm) {
     }
     if (onboardingFeedback) onboardingFeedback.textContent = "Guardando tu perfil...";
     try {
-      let photoURL = DEFAULT_PROFILE_PHOTO;
+      let photoPath = null;
       if (file) {
         const extension = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
-        const fileRef = storageRef(storage, `profiles/${currentUser.uid}/avatar.${extension}`);
-        await uploadBytes(fileRef, file, { contentType: file.type, cacheControl: "public,max-age=3600" });
-        // getDownloadURL solo después de subir/cambiar una foto; nunca al abrir el chat.\n        // Resolver URL únicamente tras subir la nueva foto seleccionada.\n        photoURL = await getDownloadURL(fileRef);
+        const photoPathForUpload = `profiles/${currentUser.uid}/avatar.${extension}`;
+        invalidatePrivateProfileMediaUrl(photoPathForUpload);
+        const fileRef = storageRef(storage, photoPathForUpload);
+        await uploadBytes(fileRef, file, { contentType: file.type, cacheControl: "private,no-store" });
+        photoPath = photoPathForUpload;
       }
       await setDoc(doc(db, "profiles", currentUser.uid), {
         uid: currentUser.uid,
         displayName,
-        photoURL,
+        photoPath,
+        photoURL: null,
         updatedAt: serverTimestamp()
       }, { merge: true });
       if (onboardingFeedback) onboardingFeedback.textContent = "¡Listo! Entrando al chat...";
       if (profileNameInput) profileNameInput.value = displayName;
-      if (profileSettingsAvatar) profileSettingsAvatar.src = photoURL;
+      if (photoPath) setProfilePhotoPreview(photoPath);
+      else setProfilePhotoPreview(null);
       if (profileOnboarding) profileOnboarding.hidden = true;
       if (room) room.hidden = false;
       if (onboardingPhotoInput) onboardingPhotoInput.value = "";
@@ -2726,18 +2810,20 @@ if (profileForm) {
     if (profileSaveButton) { profileSaveButton.disabled = true; profileSaveButton.textContent = "Guardando..."; }
     if (profileFeedback) profileFeedback.textContent = "Guardando tu perfil...";
     try {
-      let photoURL = (removeProfilePhoto || !ownProfile?.photoURL)
-        ? DEFAULT_PROFILE_PHOTO
-        : ownProfile.photoURL;
+      let photoPath = (removeProfilePhoto || !ownProfile?.photoPath)
+        ? null
+        : ownProfile.photoPath;
       if (selectedProfilePhoto) {
         const extension = selectedProfilePhoto.type === "image/png" ? "png" : selectedProfilePhoto.type === "image/webp" ? "webp" : "jpg";
-        const fileRef = storageRef(storage, `profiles/${currentUser.uid}/avatar.${extension}`);
-        await uploadBytes(fileRef, selectedProfilePhoto, { contentType: selectedProfilePhoto.type, cacheControl: "public,max-age=3600" });
-        photoURL = await getDownloadURL(fileRef);
+        const photoPathForUpload = `profiles/${currentUser.uid}/avatar.${extension}`;
+        invalidatePrivateProfileMediaUrl(photoPathForUpload);
+        const fileRef = storageRef(storage, photoPathForUpload);
+        await uploadBytes(fileRef, selectedProfilePhoto, { contentType: selectedProfilePhoto.type, cacheControl: "private,no-store" });
+        photoPath = `profiles/${currentUser.uid}/avatar.${extension}`;
       }
 
       await setDoc(doc(db, "profiles", currentUser.uid), {
-        uid: currentUser.uid, displayName, photoURL, updatedAt: serverTimestamp()
+        uid: currentUser.uid, displayName, photoPath, photoURL: null, updatedAt: serverTimestamp()
       }, { merge: true });
       selectedProfilePhoto = null;
       removeProfilePhoto = false;
@@ -4748,7 +4834,7 @@ function startMessagesListener(user) {
                   ? getPeerVisibleName()
                   : data.senderName,
 
-                senderPhoto: peerProfile?.photoURL || "",
+                senderPhoto: "",
 
                 text: data.text
                   || (data.attachment?.name ? `📎 ${data.attachment.name}` : "")
@@ -5547,7 +5633,7 @@ async function startAuthSession() {
   }
 
   onAuthStateChanged(auth, async (user) => {
-  if (!user) clearPrivateChatMediaCache();
+  if (!user) { clearPrivateChatMediaCache(); clearPrivateProfileMediaCache(); }
 
 
   stopPresenceTracking();
