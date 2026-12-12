@@ -2034,6 +2034,8 @@ currentTrack.addEventListener("error", () => {
   let jamUser = firebase()?.auth?.currentUser || null;
   let jamActive = false;
   let jamIsOwner = false;
+  let jamGuestActive = false;
+  let jamGuestName = "";
   let jamApplyingRemote = false;
   let stopJamListener = null;
   let stopRoomMonitor = null;
@@ -2092,7 +2094,7 @@ currentTrack.addEventListener("error", () => {
     jamActive = active;
     liveIndicator.hidden = !active;
     leaveButton.hidden = !active;
-    inviteButton.hidden = !active || !jamIsOwner;
+    inviteButton.hidden = !active || !jamIsOwner || jamGuestActive;
     leaveButton.textContent = jamIsOwner ? "Cancelar Jam" : "Salir";
     startButton.hidden = active;
     if (message) status.textContent = message;
@@ -2135,12 +2137,16 @@ currentTrack.addEventListener("error", () => {
         const room = snapshot.data();
         const isOwner = room.ownerUid === jamUser.uid;
         jamIsOwner = isOwner;
+        jamGuestActive = Boolean(room.guestActive && room.guestUid && room.guestUid !== room.ownerUid);
+        jamGuestName = jamGuestActive ? String(room.guestName || "La otra persona") : "";
         inviteButton.hidden = true;
         liveIndicator.hidden = false;
         startButton.hidden = false;
         startButton.textContent = isOwner ? "VOLVER AL JAM" : "UNIRSE AL JAM";
         status.textContent = isOwner
-          ? `Tu Jam está disponible · ${musicList[room.trackIndex]?.name || "Música"}`
+          ? (jamGuestActive
+              ? `Escuchando juntos · ${jamGuestName} está en el Jam`
+              : `Tu Jam está disponible · ${musicList[room.trackIndex]?.name || "Música"}`)
           : `La otra persona está escuchando ahora · ${musicList[room.trackIndex]?.name || "Música"}`;
       }, error => {
         console.warn("Jam: no se pudo observar la sala disponible.", error);
@@ -2220,7 +2226,9 @@ currentTrack.addEventListener("error", () => {
       updateMediaSession(musicList[trackIndex]);
       updateMediaPlaybackState();
       if (data.isPlaying && currentTrack.paused) return;
-      status.textContent = `En Jam · ${musicList[trackIndex].name}`;
+      status.textContent = jamGuestActive
+        ? "💗 Escuchando juntos · los dos están conectados"
+        : `En Jam · ${musicList[trackIndex].name}`;
     } finally {
       jamApplyingRemote = false;
     }
@@ -2245,9 +2253,23 @@ currentTrack.addEventListener("error", () => {
         return;
       }
       jamIsOwner = data.ownerUid === jamUser?.uid;
-      setJamUi(true, `Escuchando · ${musicList[data.trackIndex]?.name || "Preparando música"}`);
+      jamGuestActive = Boolean(data.guestActive && data.guestUid && data.guestUid !== data.ownerUid);
+      jamGuestName = jamGuestActive ? String(data.guestName || "La otra persona") : "";
+      const bothListening = jamGuestActive ||
+        (!jamIsOwner && data.guestUid === jamUser?.uid && data.guestActive === true);
+      const jamStatus = bothListening
+        ? "💗 Escuchando juntos · los dos están conectados"
+        : (jamIsOwner
+            ? `Jam activo · esperando a la otra persona · ${musicList[data.trackIndex]?.name || "Música"}`
+            : "Conectado al Jam · esperando que la otra persona se una");
+      setJamUi(true, jamStatus);
       const updateId = `${data.updatedBy || ""}:${data.updatedAt?.toMillis?.() || data.position}:${data.trackIndex}:${data.isPlaying}`;
       applyRemoteState(data, updateId);
+      // applyRemoteState puede actualizar el texto al sincronizar la pista.
+      // Restauramos el indicador compartido para que ambos vean el mismo estado.
+      if (bothListening) {
+        status.textContent = "💗 Escuchando juntos · los dos están conectados";
+      }
     }, error => {
       console.error("Jam: error escuchando la sala.", error);
       setJamUi(false, "No se pudo conectar. Comprueba las reglas de Firestore.");
@@ -2309,6 +2331,9 @@ currentTrack.addEventListener("error", () => {
         await fb.setDoc(roomRef, {
           active: true,
           ownerUid: jamUser.uid,
+          guestUid: "",
+          guestName: "",
+          guestActive: false,
           createdAt: fb.serverTimestamp(),
           ...getCurrentJamState()
         });
@@ -2320,6 +2345,17 @@ currentTrack.addEventListener("error", () => {
         } catch (_) {
           invitationNeeded = true;
         }
+      } else {
+        // Registrar al invitado en el mismo documento que ya escucha el propietario.
+        // El snapshot existente actualiza la interfaz del creador sin listeners extra.
+        await fb.updateDoc(roomRef, {
+          guestUid: jamUser.uid,
+          guestName: String(jamUser.displayName || jamUser.email?.split("@")[0] || "La otra persona").slice(0, 60),
+          guestActive: true,
+          guestJoinedAt: fb.serverTimestamp()
+        });
+        jamGuestActive = true;
+        jamGuestName = String(jamUser.displayName || "La otra persona");
       }
 
       if (invitationNeeded) {
@@ -2334,10 +2370,16 @@ currentTrack.addEventListener("error", () => {
       }
 
       jamIsOwner = roomData?.ownerUid === jamUser.uid || isNewRoom;
+      if (jamIsOwner) {
+        jamGuestActive = Boolean(roomData?.guestActive && roomData?.guestUid);
+        jamGuestName = jamGuestActive ? String(roomData?.guestName || "La otra persona") : "";
+      }
       lastRemoteUpdate = "";
       subscribeToJam();
-      if (!isNewRoom) {
-        setJamUi(true, "Te uniste al Jam · escuchando con la otra persona");
+      if (!isNewRoom && !jamIsOwner) {
+        setJamUi(true, "💗 Escuchando juntos · los dos están conectados");
+      } else if (jamGuestActive) {
+        setJamUi(true, "💗 Escuchando juntos · los dos están conectados");
       } else {
         setJamUi(true, "Jam iniciado · esperando a la otra persona");
       }
@@ -2359,15 +2401,23 @@ currentTrack.addEventListener("error", () => {
     try {
       // El propietario cancela la sesión compartida para ambos.
       // Un invitado solamente sale de su conexión local.
-      if (shouldCancelRoom && fb?.updateDoc) {
-        await fb.updateDoc(getRoomRef(), {
-          active: false,
-          endedBy: jamUser?.uid || "",
-          endedAt: fb.serverTimestamp(),
-          isPlaying: false,
-          updatedBy: jamUser?.uid || "",
-          updatedAt: fb.serverTimestamp()
-        });
+      if (fb?.updateDoc && jamUser) {
+        if (shouldCancelRoom) {
+          await fb.updateDoc(getRoomRef(), {
+            active: false,
+            guestActive: false,
+            endedBy: jamUser.uid,
+            endedAt: fb.serverTimestamp(),
+            isPlaying: false,
+            updatedBy: jamUser.uid,
+            updatedAt: fb.serverTimestamp()
+          });
+        } else if (jamActive && !jamIsOwner) {
+          await fb.updateDoc(getRoomRef(), {
+            guestActive: false,
+            guestLeftAt: fb.serverTimestamp()
+          });
+        }
       }
 
       if (stopJamListener) stopJamListener();
@@ -2376,6 +2426,10 @@ currentTrack.addEventListener("error", () => {
       jamSyncTimer = null;
       jamActive = false;
       jamIsOwner = false;
+      if (shouldCancelRoom) {
+        jamGuestActive = false;
+        jamGuestName = "";
+      }
       setJamUi(false, shouldCancelRoom
         ? "Jam cancelado para ambos. Puedes iniciar otra sesión cuando quieras."
         : "Saliste del Jam · la sesión sigue activa para la otra persona.");
@@ -2391,7 +2445,7 @@ currentTrack.addEventListener("error", () => {
 
   async function resendJamInvitation() {
     const fb = firebase();
-    if (!jamActive || !jamIsOwner || !jamUser) return;
+    if (!jamActive || !jamIsOwner || jamGuestActive || !jamUser) return;
     inviteButton.disabled = true;
     try {
       await sendJamChatInvitation(fb);
@@ -2451,6 +2505,8 @@ currentTrack.addEventListener("error", () => {
       if (stopJamListener) stopJamListener();
       stopJamListener = null;
       jamIsOwner = false;
+      jamGuestActive = false;
+      jamGuestName = "";
       setJamUi(false, "Inicia sesión para usar Escuchar juntos.");
     } else if (!jamActive) {
       status.textContent = "Buscando si hay un Jam activo…";

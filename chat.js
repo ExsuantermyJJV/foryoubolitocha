@@ -3810,10 +3810,17 @@ function renderMessages(docs, { initial = false } = {}) {
 
     // Invitación interactiva para unirse a una sesión de música compartida.
     // Solo la persona invitada ve el botón; quien envió la invitación no lo necesita.
-    if (!mine && data.jamInvite && typeof data.jamInvite === "object" && data.jamInvite.type === "music") {
+    const jamInviteData = data.jamInvite && typeof data.jamInvite === "object"
+      ? data.jamInvite
+      : null;
+    const isMusicJamInvite = !mine && jamInviteData &&
+      (jamInviteData.type === "music" || jamInviteData.roomId);
+
+    if (isMusicJamInvite) {
 
       const jamInviteCard = document.createElement("section");
       jamInviteCard.className = "chat-game-invite chat-jam-invite";
+      jamInviteCard.dataset.jamInviteRoom = String(jamInviteData.roomId || "rolitas-privado");
 
       const jamInviteTitle = document.createElement("strong");
       jamInviteTitle.className = "chat-game-invite-title";
@@ -3834,7 +3841,7 @@ function renderMessages(docs, { initial = false } = {}) {
         jamJoinButton.disabled = true;
         jamJoinButton.textContent = "Conectando…";
         window.dispatchEvent(new CustomEvent("rolitas:join-jam", {
-          detail: { roomId: String(data.jamInvite.roomId || "rolitas-privado") }
+          detail: { roomId: String(jamInviteData.roomId || "rolitas-privado") }
         }));
       });
 
