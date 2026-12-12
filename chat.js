@@ -355,25 +355,39 @@ window.addEventListener("rolitas:wallpaper-selected", async event => {
   const user = auth.currentUser;
   const blob = event.detail?.blob;
   if (!user || !isAllowedChatUser(user) || !(blob instanceof Blob)) return;
+
+  const wallpaperPath = `profiles/${user.uid}/wallpaper.jpg`;
+  let operation = "subida a Firebase Storage";
   try {
-    const wallpaperPath = `profiles/${user.uid}/wallpaper.jpg`;
     invalidatePrivateProfileMediaUrl(wallpaperPath);
     const fileRef = storageRef(storage, wallpaperPath);
     await uploadBytes(fileRef, blob, {
-      contentType: event.detail?.contentType || "image/jpeg",
+      contentType: "image/jpeg",
       cacheControl: "private,no-store"
     });
-    await setDoc(doc(db, "profiles", user.uid), {
-      uid: user.uid,
+
+    // La regla de Firestore no admite wallpaperURL. Se elimina cualquier
+    // campo antiguo de URL y solo se persiste la ruta privada de Storage.
+    operation = "guardado de wallpaperPath en Firestore";
+    await updateDoc(doc(db, "profiles", user.uid), {
       wallpaperPath,
-      wallpaperURL: null,
+      wallpaperURL: deleteField(),
       updatedAt: serverTimestamp()
-    }, { merge: true });
+    });
+
+    operation = "descarga de verificación del fondo privado";
     await dispatchPrivateWallpaper(wallpaperPath);
   } catch (error) {
-    console.error("No se pudo sincronizar el fondo privado:", error);
+    console.error(`Falló la ${operation}:`, {
+      code: error?.code || "sin-codigo",
+      message: error?.message || String(error),
+      uid: user.uid,
+      wallpaperPath
+    });
     window.dispatchEvent(new CustomEvent("rolitas:wallpaper-error", {
-      detail: { message: error?.message || "No se pudo guardar el fondo en la nube." }
+      detail: {
+        message: `No se pudo completar la ${operation}. ${error?.message || "Revisa las reglas de Firebase."}`
+      }
     }));
   }
 });
