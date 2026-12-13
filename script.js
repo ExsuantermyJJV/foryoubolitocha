@@ -681,6 +681,212 @@ homeIndicator?.addEventListener("keydown", event => {
     }
   }
 
+  // FRASE DEL DÍA: sistema independiente del dato curioso de la página principal.
+  // Selección determinista por fecha LOCAL; una frase por día y sin repetir
+  // hasta recorrer toda la colección. No usa Firebase, red ni almacenamiento.
+  const launcherDailyPhrases = [
+    'No tienes que resolver toda la vida hoy; basta con dar el siguiente paso.',
+    'Lo que construyes con paciencia suele durar más.',
+    'A veces avanzar también significa descansar.',
+    'Haz espacio para las cosas que te hacen bien.',
+    'No subestimes lo que puedes lograr siendo constante.',
+    'Un día tranquilo también puede ser un día valioso.',
+    'Tu ritmo no tiene que parecerse al de nadie.',
+    'Las pequeñas decisiones también cambian caminos.',
+    'Date permiso de empezar de nuevo.',
+    'Lo sencillo puede guardar una felicidad enorme.',
+    'No todo progreso hace ruido.',
+    'Cuida la energía que pones en cada cosa.',
+    'Hay belleza en aprender sin tener todas las respuestas.',
+    'Lo importante no siempre es llegar primero.',
+    'Un buen recuerdo también se construye con detalles pequeños.',
+    'No conviertas un mal momento en una mala historia completa.',
+    'Agradecer lo cotidiano también es una forma de mirar distinto.',
+    'La paciencia no detiene el camino; te ayuda a recorrerlo.',
+    'Hazlo con miedo si aun así sabes que vale la pena.',
+    'Cada comienzo merece una oportunidad honesta.',
+    'No necesitas tener prisa para estar avanzando.',
+    'Escuchar con atención también es una manera de querer.',
+    'Que tus planes tengan espacio para las sorpresas.',
+    'A veces la respuesta aparece cuando dejas de forzarla.',
+    'Lo que hoy parece pequeño puede ser importante mañana.',
+    'Trátate con la misma comprensión que ofreces a los demás.',
+    'Hay días para conquistar metas y días para recuperar fuerzas.',
+    'El tiempo que dedicas a lo que amas nunca es insignificante.',
+    'No pierdas de vista por qué comenzaste.',
+    'Una conversación sincera puede cambiar el día.',
+    'Elige con calma aquello a lo que le das tu atención.',
+    'No todo tiene que ser perfecto para ser especial.',
+    'La constancia convierte las intenciones en historias.',
+    'Aprecia a quien hace más livianos tus días.',
+    'Siempre puedes aprender otra manera de intentarlo.',
+    'La tranquilidad también es una meta importante.',
+    'Permite que las cosas buenas te encuentren sin perseguirlas.',
+    'Un paso honesto vale más que una promesa enorme.',
+    'No olvides celebrar lo que antes te parecía difícil.',
+    'A veces lo mejor del día no estaba en tus planes.',
+    'Haz de tu espacio un lugar donde puedas respirar.',
+    'Las palabras amables pueden quedarse mucho tiempo.',
+    'No tienes que demostrar tu valor todos los días.',
+    'La curiosidad mantiene abiertas muchas puertas.',
+    'Cuida los momentos simples: también son parte de la vida.',
+    'No confundas ir despacio con quedarte atrás.',
+    'La confianza se construye con actos pequeños y repetidos.',
+    'Un buen cambio puede comenzar con una pregunta.',
+    'Deja que tus errores te enseñen, no que te definan.',
+    'Hay fuerza en reconocer cuándo necesitas ayuda.',
+    'Lo que compartes con cariño suele multiplicarse.',
+    'No todo lo urgente merece tu paz.',
+    'Busca motivos para sonreír incluso en días normales.',
+    'La vida también sucede mientras haces tus planes.',
+    'Sé constante con tus sueños y flexible con el camino.',
+    'A veces estar presente es el mejor regalo.',
+    'No dejes que la comparación te robe tu propio avance.',
+    'Un corazón tranquilo toma mejores decisiones.',
+    'Cada persona lleva un mundo que no siempre se ve.',
+    'Haz algo hoy que tu yo de mañana agradezca.',
+    'La gratitud no cambia el pasado, pero ilumina el presente.',
+    'No necesitas una ocasión especial para tener un detalle bonito.',
+    'Lo que se cuida con intención puede crecer.',
+    'Permítete disfrutar sin sentir que debes merecerlo.',
+    'Las pausas también forman parte de cualquier viaje.',
+    'A veces la valentía es decir lo que sientes con respeto.',
+    'No te exijas florecer en todas las estaciones.',
+    'La mejor versión de ti también sabe descansar.',
+    'Un día difícil no borra todo lo que has conseguido.',
+    'Haz preguntas; la curiosidad abre caminos inesperados.',
+    'El cariño se nota especialmente en los detalles.',
+    'No esperes el momento perfecto para cuidar lo importante.',
+    'Tu atención es valiosa: entrégala con intención.',
+    'Los nuevos hábitos empiezan con decisiones pequeñas.',
+    'No todo lo que termina fue un fracaso.',
+    'La calma puede ser una forma silenciosa de fortaleza.',
+    'Aprecia el camino, no solamente la meta.',
+    'Siempre hay algo nuevo que descubrir en lo conocido.',
+    'Sé paciente con los procesos que no puedes acelerar.',
+    'Una buena idea merece el intento de convertirse en realidad.',
+    'No dejes para después las palabras que hacen bien.',
+    'El respeto también se demuestra en cómo escuchas.',
+    'A veces cambiar de perspectiva cambia todo el paisaje.',
+    'Lo que haces con intención tiene un valor especial.',
+    'No tienes que cargar con todo al mismo tiempo.',
+    'Haz que tus decisiones se parezcan a tus prioridades.',
+    'La esperanza también puede ser una costumbre diaria.',
+    'Un momento de paz puede renovar muchas cosas.',
+    'No permitas que un tropiezo decida tu destino.',
+    'La cercanía se construye incluso a través de pequeños gestos.',
+    'Hay días que solo necesitan un poco más de paciencia.',
+    'Lo extraordinario a veces vive en lo cotidiano.',
+    'Aprender algo nuevo mantiene joven la mirada.',
+    'No olvides mirar cuánto has avanzado.',
+    'La sinceridad puede ser amable y firme a la vez.',
+    'Cada día trae una oportunidad distinta de elegir.',
+    'Cuida tus sueños sin descuidar tu presente.',
+    'La alegría compartida suele recordarse más.',
+    'No todo silencio significa distancia; a veces significa calma.',
+    'Haz las cosas importantes con presencia, no con prisa.',
+    'La disciplina también puede ser una forma de cariño propio.',
+    'Un gesto pequeño puede cambiar el ánimo de alguien.',
+    'No necesitas tenerlo todo claro para dar el primer paso.',
+    'La vida se vuelve más ligera cuando sueltas lo que no controlas.',
+    'Celebra las versiones de ti que te trajeron hasta aquí.',
+    'Lo que vale la pena merece cuidado, tiempo y honestidad.',
+    'No olvides disfrutar aquello por lo que tanto trabajas.',
+    'A veces la mejor respuesta es darte un poco de tiempo.',
+    'Construye recuerdos, no solamente pendientes.',
+    'La amabilidad nunca es un detalle perdido.',
+    'Un nuevo día no exige perfección; ofrece posibilidad.',
+    'Haz que hoy tenga al menos un momento solo para ti.',
+    'La confianza crece cuando tus acciones acompañan tus palabras.',
+    'No hay una única forma correcta de llegar a tus sueños.',
+    'Mira con cariño lo que todavía estás aprendiendo.',
+    'La vida también se mide en momentos que te hacen sentir en casa.',
+    'Agradece lo que permanece y aprende de lo que cambia.',
+    'Siempre puedes elegir responder con un poco más de calma.',
+    'Lo importante merece más atención que la apariencia.',
+    'Que nunca te falten motivos para seguir descubriendo.',
+    'El presente también merece ser vivido, no solo atravesado.',
+    'Hay conexiones que hacen que cualquier distancia pese menos.',
+    'Cuida los vínculos que te permiten ser tú mismo.',
+    'A veces un día común termina siendo inolvidable.',
+    'Sigue avanzando: incluso los pasos discretos cuentan.',
+  ];
+
+  function getLauncherLocalDayNumber(date = new Date()) {
+    return Math.floor(Date.UTC(
+      date.getFullYear(), date.getMonth(), date.getDate()
+    ) / 86400000);
+  }
+
+  function updateLauncherDailyPhrase() {
+    if (!launcherDailyPhrases.length) return;
+    const day = getLauncherLocalDayNumber();
+    const index = ((day % launcherDailyPhrases.length) + launcherDailyPhrases.length) % launcherDailyPhrases.length;
+    pagesHost.querySelectorAll("[data-launcher-daily-phrase]").forEach(element => {
+      element.textContent = launcherDailyPhrases[index];
+    });
+  }
+
+  function installLauncherDailyPhraseStyles() {
+    if (document.getElementById("launcher-daily-phrase-styles")) return;
+    const style = document.createElement("style");
+    style.id = "launcher-daily-phrase-styles";
+    style.textContent = `
+      .launcher-daily-phrase-card {
+        position: relative;
+        box-sizing: border-box;
+        width: 100%;
+        margin: 14px 0 18px;
+        padding: 17px 18px 19px;
+        overflow: hidden;
+        border: 1px solid rgba(255,255,255,.19);
+        border-radius: 20px;
+        background:
+          radial-gradient(circle at 100% 0%, rgba(255,130,189,.13), transparent 42%),
+          linear-gradient(135deg, rgba(48,35,52,.76), rgba(91,69,88,.43));
+        box-shadow: 0 10px 28px rgba(0,0,0,.14), inset 0 1px 0 rgba(255,255,255,.045);
+        -webkit-backdrop-filter: blur(16px);
+        backdrop-filter: blur(16px);
+      }
+      .launcher-daily-phrase-card::after {
+        content: "“";
+        position: absolute;
+        top: 2px;
+        right: 15px;
+        color: rgba(255,130,189,.13);
+        font-family: Georgia, serif;
+        font-size: 76px;
+        font-weight: 700;
+        line-height: 1;
+        pointer-events: none;
+      }
+      .launcher-daily-phrase-kicker {
+        position: relative;
+        z-index: 1;
+        margin: 0 0 10px;
+        color: #ff82bd;
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 1.45px;
+        text-transform: uppercase;
+      }
+      .launcher-daily-phrase-text {
+        position: relative;
+        z-index: 1;
+        max-width: 94%;
+        margin: 0;
+        color: rgba(255,255,255,.97);
+        font-size: 13.5px;
+        font-weight: 650;
+        line-height: 1.55;
+        letter-spacing: -.16px;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  installLauncherDailyPhraseStyles();
+
   function makePage(index) {
     const page = document.createElement("section");
     page.className = "launcher-page";
@@ -711,6 +917,14 @@ homeIndicator?.addEventListener("keydown", event => {
           </article>
         </div>`;
       page.append(clocksHeader);
+
+      const phraseCard = document.createElement("article");
+      phraseCard.className = "launcher-daily-phrase-card";
+      phraseCard.setAttribute("aria-label", "Frase del día");
+      phraseCard.innerHTML = `
+        <p class="launcher-daily-phrase-kicker">UNA FRASE PARA HOY</p>
+        <p class="launcher-daily-phrase-text" data-launcher-daily-phrase></p>`;
+      page.append(phraseCard);
     }
 
     const grid = document.createElement("div");
@@ -762,6 +976,7 @@ homeIndicator?.addEventListener("keydown", event => {
     });
 
     updatePagePosition();
+    updateLauncherDailyPhrase();
     save();
 
     if (animate && previousRects.size) requestAnimationFrame(() => {
@@ -851,7 +1066,12 @@ homeIndicator?.addEventListener("keydown", event => {
   }
 
   updateLauncherClocks();
+  updateLauncherDailyPhrase();
   window.setInterval(updateLauncherClocks, 1000);
+  window.setInterval(updateLauncherDailyPhrase, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) updateLauncherDailyPhrase();
+  });
 
   function updatePagePosition() {
     // Desplazar exactamente el ancho visible del viewport. Usar porcentajes
