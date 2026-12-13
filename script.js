@@ -1311,12 +1311,13 @@ homeIndicator?.addEventListener("keydown", event => {
   home.style.touchAction = "pan-y";
   viewport.style.touchAction = "pan-y";
   pagesHost.style.touchAction = "pan-y";
+  if (phoneScreen) phoneScreen.style.touchAction = "pan-y";
 
   if (!document.getElementById("rolitas-launcher-swipe-styles")) {
     const swipeStyle = document.createElement("style");
     swipeStyle.id = "rolitas-launcher-swipe-styles";
     swipeStyle.textContent = `
-      #phone-home, #launcher-viewport, #launcher-pages,
+      #phone-screen, #phone-home, #launcher-viewport, #launcher-pages,
       #launcher-pages .launcher-page, #launcher-pages .app-grid,
       #launcher-pages .launcher-slot, #launcher-pages .app-icon,
       #launcher-pages .app-icon * {
@@ -1335,9 +1336,20 @@ homeIndicator?.addEventListener("keydown", event => {
 
   // El gesto comienza sobre cualquier punto del escritorio, incluidos los
   // iconos superiores, relojes, frase, widgets y espacios vacíos.
-  home.addEventListener("pointerdown", event => {
-    if (drag || (event.pointerType === "mouse" && event.button !== 0)) return;
-    if (event.isPrimary === false) return;
+  // Escuchar el inicio del gesto en TODA la pantalla física del teléfono,
+  // no solamente dentro de #phone-home. Esto incluye el espacio vacío inferior
+  // que queda debajo del contenido del launcher.
+  phoneScreen?.addEventListener("pointerdown", event => {
+    if (currentApp !== "home" || drag ||
+        (event.pointerType === "mouse" && event.button !== 0) ||
+        event.isPrimary === false) return;
+
+    // Evitar iniciar el swipe desde controles interactivos que no pertenecen
+    // al escritorio (por ejemplo, un diálogo superpuesto).
+    if (event.target instanceof Element &&
+        event.target.closest("[data-no-launcher-swipe], input, textarea, select, [contenteditable='true']")) {
+      return;
+    }
 
     swipe = {
       x: event.clientX,
@@ -1346,7 +1358,7 @@ homeIndicator?.addEventListener("keydown", event => {
       horizontal: false,
       captured: false
     };
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
   // Impide el drag nativo de imágenes/iconos, que puede mostrar el cursor
   // de prohibido y cancelar el gesto del launcher.
@@ -1374,7 +1386,7 @@ homeIndicator?.addEventListener("keydown", event => {
 
       if (!swipe.captured && home.setPointerCapture) {
         try {
-          home.setPointerCapture(event.pointerId);
+          (phoneScreen || home).setPointerCapture(event.pointerId);
           swipe.captured = true;
         } catch (_) {
           // El seguimiento global sigue funcionando si el navegador no permite capturar.
@@ -3711,17 +3723,76 @@ initializePhone();
       }
       #phone-screen::-webkit-scrollbar,
       #phone-screen .app-screen::-webkit-scrollbar{display:none;width:0;height:0}
-      .capsule-screen{box-sizing:border-box;min-height:100%;padding:18px 19px 34px;color:#fff4f8;overflow-y:auto;background:radial-gradient(ellipse at 95% 8%,rgba(210,111,157,.18),transparent 38%),linear-gradient(160deg,#211723 0%,#17121d 55%,#211522 100%);font-family:inherit}
+      /* Cápsula: ocupa el ancho real del teléfono y evita que el contenido
+         se mida por su ancho intrínseco o se desplace horizontalmente. */
+      #phone-screen > .capsule-screen{
+        box-sizing:border-box!important;
+        display:flex;
+        flex:1 1 0!important;
+        align-self:stretch!important;
+        width:100%!important;
+        min-width:0!important;
+        max-width:100%!important;
+        min-height:0!important;
+        margin:0!important;
+        padding:18px 19px 34px;
+        flex-direction:column;
+        overflow-x:hidden!important;
+        overflow-y:auto;
+        color:#fff4f8;
+        background:radial-gradient(ellipse at 95% 8%,rgba(210,111,157,.18),transparent 38%),linear-gradient(160deg,#211723 0%,#17121d 55%,#211522 100%);
+        font-family:inherit;
+      }
+      #phone-screen > .capsule-screen > *{
+        box-sizing:border-box;
+        min-width:0;
+        max-width:100%;
+      }
+      #phone-screen > .capsule-screen .capsule-topbar{
+        display:grid;
+        width:100%;
+        grid-template-columns:36px minmax(0,1fr) 36px;
+        align-items:center;
+        gap:12px;
+      }
+      #phone-screen > .capsule-screen .capsule-heading{
+        display:block;
+        width:100%;
+        margin:0;
+        padding:27px 2px 23px;
+        text-align:left;
+      }
+      #phone-screen > .capsule-screen .capsule-heading h1{
+        display:block;
+        width:100%;
+        max-width:100%;
+        margin:0;
+        overflow-wrap:normal;
+        word-break:normal;
+      }
+      #phone-screen > .capsule-screen .capsule-intro{
+        width:100%;
+        max-width:340px;
+        overflow-wrap:anywhere;
+      }
+      #phone-screen > .capsule-screen .capsule-choice,
+      #phone-screen > .capsule-screen .capsule-compose,
+      #phone-screen > .capsule-screen .capsule-archive,
+      #phone-screen > .capsule-screen .capsule-footnote{
+        width:100%;
+        min-width:0;
+        max-width:100%;
+      }
       .capsule-screen[hidden]{display:none!important}
       .capsule-screen .capsule-small-back{display:none!important}
-      .capsule-topbar{display:grid;grid-template-columns:36px 1fr 36px;align-items:center;gap:12px}
+      .capsule-topbar{display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;gap:12px;width:100%;min-width:0}
       .capsule-top-back{width:36px;height:36px;display:grid;place-items:center;padding:0;border:1px solid rgba(255,255,255,.15);border-radius:13px;color:#f5bfd5;background:rgba(255,255,255,.09);font-size:15px;cursor:pointer;-webkit-tap-highlight-color:transparent}
       .capsule-top-back:active{transform:scale(.94);background:rgba(255,255,255,.16)}
       .capsule-top-back:focus-visible{outline:2px solid #e99cbd;outline-offset:3px}
       .capsule-topbar>span:nth-child(2){color:#f0b7d0;font-size:9px;font-weight:850;letter-spacing:2px;text-align:center}
       .capsule-top-spacer{width:36px;height:36px}
       .capsule-top-icon{width:36px;height:36px;display:grid;place-items:center;border-radius:13px;color:#ffe0ec;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15)}
-      .capsule-heading{padding:27px 2px 23px}
+      .capsule-heading{display:block;width:100%;min-width:0;margin:0;padding:27px 2px 23px;text-align:left}
       .capsule-eyebrow{margin:0 0 9px;color:#df8fb4;font-size:9px;font-weight:800;letter-spacing:1.6px}
       .capsule-heading h1{margin:0;color:#fff6fa;font-family:Georgia,serif;font-size:clamp(35px,9vw,46px);line-height:.98;letter-spacing:-1.8px}
       .capsule-heading h1 em{color:#e99cbd;font-weight:500}
