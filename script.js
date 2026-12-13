@@ -595,7 +595,7 @@ homeIndicator?.addEventListener("keydown", event => {
   const PAGE_COUNT = 2;
   const PAGE_CAPACITY = 9;
   const MAIN_PAGE = 0;
-  const LONG_PRESS_MS = 420;
+  const LONG_PRESS_MS = 620;
   const EDGE_SWITCH_DELAY = 650;
   const appNodes = new Map();
   const defaultOrder = [];
@@ -1304,50 +1304,103 @@ homeIndicator?.addEventListener("keydown", event => {
   });
 
   let swipe = null;
-  // El navegador conserva el desplazamiento vertical natural; los gestos
-  // horizontales quedan reservados al cambio entre los dos escritorios.
+
+  // En el escritorio se permite el scroll vertical, pero el gesto horizontal
+  // pertenece al launcher. Se aplica también a las superficies internas para
+  // evitar que un icono o su imagen active el gesto nativo de arrastre del navegador.
   home.style.touchAction = "pan-y";
   viewport.style.touchAction = "pan-y";
+  pagesHost.style.touchAction = "pan-y";
 
-  // El gesto comienza en cualquier punto del escritorio, no solo en un hueco.
-  // Así también funciona sobre iconos/widgets y aunque el puntero salga del viewport.
+  if (!document.getElementById("rolitas-launcher-swipe-styles")) {
+    const swipeStyle = document.createElement("style");
+    swipeStyle.id = "rolitas-launcher-swipe-styles";
+    swipeStyle.textContent = `
+      #phone-home, #launcher-viewport, #launcher-pages,
+      #launcher-pages .launcher-page, #launcher-pages .app-grid,
+      #launcher-pages .launcher-slot, #launcher-pages .app-icon,
+      #launcher-pages .app-icon * {
+        touch-action: pan-y;
+      }
+      #launcher-pages .app-icon,
+      #launcher-pages .app-icon img,
+      #launcher-pages .app-icon svg {
+        -webkit-user-drag: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+    `;
+    document.head.appendChild(swipeStyle);
+  }
+
+  // El gesto comienza sobre cualquier punto del escritorio, incluidos los
+  // iconos superiores, relojes, frase, widgets y espacios vacíos.
   home.addEventListener("pointerdown", event => {
     if (drag || (event.pointerType === "mouse" && event.button !== 0)) return;
+    if (event.isPrimary === false) return;
+
     swipe = {
       x: event.clientX,
       y: event.clientY,
       pointerId: event.pointerId,
-      horizontal: false
+      horizontal: false,
+      captured: false
     };
   }, { passive: true });
 
-  // Seguimiento global: evita perder el gesto al salir del área visible del teléfono.
+  // Impide el drag nativo de imágenes/iconos, que puede mostrar el cursor
+  // de prohibido y cancelar el gesto del launcher.
+  home.addEventListener("dragstart", event => {
+    if (event.target instanceof Element &&
+        event.target.closest(".app-icon[data-launcher-id]")) {
+      event.preventDefault();
+    }
+  }, true);
+
+  // Seguimiento global: al reconocer intención horizontal, captura el puntero
+  // para no perder pointerup aunque el dedo salga del área del teléfono.
+  // No se captura al tocar: así los clics normales de las aplicaciones siguen intactos.
   window.addEventListener("pointermove", event => {
     if (!swipe || swipe.pointerId !== event.pointerId || drag) return;
+
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
-    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.12) {
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+
+    if (!swipe.horizontal && absX >= 10 && absX > absY * 1.15) {
       swipe.horizontal = true;
-      if (event.cancelable) event.preventDefault();
+      clearPress();
+
+      if (!swipe.captured && home.setPointerCapture) {
+        try {
+          home.setPointerCapture(event.pointerId);
+          swipe.captured = true;
+        } catch (_) {
+          // El seguimiento global sigue funcionando si el navegador no permite capturar.
+        }
+      }
     }
+
+    if (swipe.horizontal && event.cancelable) event.preventDefault();
   }, { passive: false, capture: true });
 
   window.addEventListener("pointerup", event => {
     if (!swipe || swipe.pointerId !== event.pointerId) return;
+
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
     const wasHorizontal = swipe.horizontal;
     swipe = null;
-    if (wasHorizontal && Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.12) {
-      suppressClickUntil = Date.now() + 400;
+
+    if (wasHorizontal && Math.abs(dx) >= 36 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      suppressClickUntil = Date.now() + 450;
       goToPage(state.currentPage + (dx < 0 ? 1 : -1));
     }
   }, { capture: true });
 
   window.addEventListener("pointercancel", event => {
-    if (swipe?.pointerId === event.pointerId) {
-      swipe = null;
-      }
+    if (swipe?.pointerId === event.pointerId) swipe = null;
     if (press?.pointerId === event.pointerId) clearPress();
   }, { capture: true });
 
