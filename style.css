@@ -5732,3 +5732,188 @@ html, body {
   min-height: 0 !important;
   flex: 1 1 auto !important;
 }
+
+
+/* ==========================================================
+   SISTEMA UNIFICADO DE SCROLL — Nuestras Rolitas
+   Un solo contenedor vertical por pantalla:
+   - Inicio: #phone-home
+   - Aplicaciones normales: .app-view
+   - Cápsula: .capsule-screen
+   Los elementos internos no deben bloquear el gesto táctil.
+   ========================================================== */
+
+/* El marco del teléfono es una ventana, no un área de desplazamiento. */
+#phone-screen {
+  min-height: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  touch-action: pan-y !important;
+}
+
+/* Inicio: el escritorio completo es el único scroll vertical. */
+#phone-screen > #phone-home.home-screen:not([hidden]) {
+  display: flex !important;
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  flex-direction: column !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  scrollbar-width: none !important;
+  touch-action: pan-y !important;
+}
+
+#phone-screen > #phone-home.home-screen:not([hidden])::-webkit-scrollbar,
+#phone-screen > #phone-home.home-screen:not([hidden]) *::-webkit-scrollbar {
+  display: none !important;
+}
+
+/* El viewport solo recorta el movimiento horizontal de las páginas.
+   No debe convertirse en un segundo scroll vertical. */
+#phone-home .launcher-viewport {
+  flex: 0 0 auto !important;
+  width: 100% !important;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+  overscroll-behavior: auto !important;
+  -webkit-overflow-scrolling: auto !important;
+  touch-action: pan-y !important;
+  contain: none !important;
+  clip-path: none !important;
+}
+
+#phone-home .launcher-pages,
+#phone-home .launcher-page {
+  min-height: 0 !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+#phone-home .launcher-pages {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: flex-start !important;
+}
+
+#phone-home .launcher-page {
+  flex: 0 0 100% !important;
+  min-width: 100% !important;
+  max-width: 100% !important;
+}
+
+/* Aplicaciones: cada pantalla normal desplaza todo su contenido,
+   incluidos encabezados y tarjetas, sin que los hijos se encojan. */
+#phone-screen > .app-view:not([hidden]) {
+  display: flex !important;
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  flex-direction: column !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  scrollbar-width: none !important;
+  touch-action: pan-y !important;
+}
+
+#phone-screen > .app-view:not([hidden])::-webkit-scrollbar {
+  display: none !important;
+}
+
+/* El contenido debe conservar su altura natural para que el padre
+   tenga recorrido real cuando la pantalla sea más larga. */
+#phone-screen > .app-view:not([hidden]) > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+/* El chat conserva su área interna de mensajes, pero su pantalla
+   exterior también puede desplazarse si el contenido lo requiere. */
+#phone-screen > .app-view:has(#firebase-chat):not([hidden]) {
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  touch-action: pan-y !important;
+}
+
+#phone-screen > .app-view:has(#firebase-chat):not([hidden]) #firebase-chat {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+
+#phone-screen .chat-messages {
+  touch-action: pan-y !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+
+/* Cápsula es una app dinámica, no una fila horizontal.
+   Su propio contenedor es el único scroll de esa pantalla. */
+#phone-screen > .capsule-screen:not([hidden]) {
+  display: flex !important;
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  flex-direction: column !important;
+  align-self: stretch !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  scrollbar-width: none !important;
+  touch-action: pan-y !important;
+}
+
+#phone-screen > .capsule-screen:not([hidden])::-webkit-scrollbar {
+  display: none !important;
+}
+
+#phone-screen > .capsule-screen:not([hidden]) > * {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Los controles e iconos ya no anulan el desplazamiento vertical.
+   Se excluyen campos y deslizadores para conservar su interacción nativa. */
+#phone-screen :not(input):not(textarea):not(select):not(option) {
+  touch-action: pan-y;
+}
+
+/* El organizador de iconos sí reserva el gesto mientras se arrastra. */
+#phone-home.is-reordering,
+#phone-home.is-reordering .launcher-viewport,
+#phone-home.is-reordering .launcher-pages,
+#phone-home.is-reordering .launcher-page,
+#phone-home.is-reordering .launcher-slot,
+#phone-home.is-reordering .app-grid,
+#phone-home.is-reordering .app-icon {
+  touch-action: none !important;
+}
+
+/* Los deslizadores de música mantienen el gesto horizontal propio. */
+#phone-screen input[type="range"] {
+  touch-action: pan-x !important;
+}
+
+/* Evita que bloques y tarjetas flexibles colapsen en pantallas estrechas. */
+#phone-screen > .app-view:not([hidden]) *,
+#phone-screen > .capsule-screen:not([hidden]) * {
+  min-width: 0;
+}
+
