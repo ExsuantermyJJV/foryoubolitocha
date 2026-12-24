@@ -8,6 +8,9 @@ const allowedUsers = Object.freeze({
   "8pYAVJvtRXhExidqcs9RjxuLAUk2": "ZdFf6SgJ41gaEpt7Yl9qMBVQrsm1"
 });
 
+const PUSH_TTL_SECONDS = 60 * 60; // 1 hora
+const MAX_DIAGNOSTIC_MESSAGE_LENGTH = 300;
+
 const response = (statusCode, data) => ({
   statusCode,
   headers: {
@@ -23,11 +26,11 @@ function getHeader(event, name) {
   const key = Object.keys(headers).find(
     headerName => headerName.toLowerCase() === target
   );
+
   return key ? headers[key] : "";
 }
 
 function getAdminApp() {
-  // Firebase Admin modular: getApps() siempre devuelve una lista.
   const existingApps = getApps();
 
   if (existingApps.length > 0) {
@@ -37,7 +40,9 @@ function getAdminApp() {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
 
   if (!raw) {
-    throw new Error("Falta FIREBASE_SERVICE_ACCOUNT en las variables de Netlify.");
+    throw new Error(
+      "Falta FIREBASE_SERVICE_ACCOUNT en las variables de Netlify."
+    );
   }
 
   let serviceAccount;
@@ -50,7 +55,6 @@ function getAdminApp() {
     );
   }
 
-  // Netlify suele almacenar los saltos de línea de la clave privada como \n.
   if (serviceAccount.private_key) {
     serviceAccount.private_key =
       serviceAccount.private_key.replace(/\\n/g, "\n");
@@ -72,30 +76,77 @@ function getAdminApp() {
   });
 }
 
+// Evita devolver endpoints, tokens o URLs de suscripción en los diagnósticos.
+function safeErrorMessage(error) {
+  let message = String(error?.message || error || "Error desconocido");
+
+  message = message
+    .replace(/https?:\/\/\S+/gi, "[URL ocultada]")
+    .replace(/[\r\n\t]+/g, " ")
+    .slice(0, MAX_DIAGNOSTIC_MESSAGE_LENGTH);
+
+  return message;
+}
+
 function getErrorInfo(error) {
   return {
-    name: error?.name || "Error",
-    message: error?.message || String(error),
-    code: error?.code || null,
-    statusCode: error?.statusCode || null,
-    stack: error?.stack || null
+    name: String(error?.name || "Error").slice(0, 80),
+    code: error?.code ?? null,
+    statusCode: Number(error?.statusCode || 0),
+    message: safeErrorMessage(error)
   };
+}
+
+function classifyFailure(statusCode, error) {
+  if (statusCode === 404 || statusCode === 410) {
+    return "subscription_expired";
+  }
+
+  if (statusCode === 401 || statusCode === 403) {
+    return "push_authentication_or_permission";
+  }
+
+  if (statusCode === 400) {
+    return "invalid_subscription_or_payload";
+  }
+
+  if (statusCode === 413) {
+    return "payload_too_large";
+  }
+
+  if (statusCode === 429) {
+    return "push_service_rate_limited";
+  }
+
+  if (statusCode >= 500) {
+    return "push_service_error";
+  }
+
+  if (statusCode === 0) {
+    return "network_or_unknown_transport_error";
+  }
+
+  return error?.code ? `push_error_${String(error.code).slice(0, 60)}` : "unknown_push_error";
 }
 
 export async function handler(event) {
   if (event.httpMethod !== "POST") {
-    return response(405, { error: "Método no permitido." });
+    return response(405, {
+      error: "Método no permitido."
+    });
   }
 
   try {
-    // 1. Validar el token de Firebase Authentication.
+    // 1. Validar Firebase Authentication.
     const authorization = getHeader(event, "authorization");
     const token = authorization.startsWith("Bearer ")
       ? authorization.slice(7).trim()
       : "";
 
     if (!token) {
-      return response(401, { error: "Falta autenticación." });
+      return response(401, {
+        error: "Falta autenticación."
+      });
     }
 
     const app = getAdminApp();
@@ -104,10 +155,12 @@ export async function handler(event) {
     const recipientUid = allowedUsers[decoded.uid];
 
     if (!recipientUid) {
-      return response(403, { error: "Cuenta no autorizada." });
+      return response(403, {
+        error: "Cuenta no autorizada."
+      });
     }
 
-    // 2. Validar el cuerpo de la solicitud.
+    // 2. Validar el cuerpo.
     let input;
 
     try {
@@ -118,13 +171,17 @@ export async function handler(event) {
       });
     }
 
-    const messageId = String(input.messageId || "").trim().slice(0, 160);
+    const messageId = String(input.messageId || "")
+      .trim()
+      .slice(0, 160);
 
     if (!messageId) {
-      return response(400, { error: "Falta el ID del mensaje." });
+      return response(400, {
+        error: "Falta el ID del mensaje."
+      });
     }
 
-    // 3. Comprobar las claves VAPID.
+    // 3. Validar configuración VAPID.
     const publicKey = process.env.VAPID_PUBLIC_KEY;
     const privateKey = process.env.VAPID_PRIVATE_KEY;
 
@@ -144,7 +201,7 @@ export async function handler(event) {
       privateKey.trim()
     );
 
-    // 4. Consultar los dispositivos registrados del destinatario.
+    // 4. Consultar los dispositivos del destinatario.
     const db = getFirestore(app);
 
     const devicesSnapshot = await db
@@ -157,11 +214,13 @@ export async function handler(event) {
       return response(200, {
         sent: 0,
         failed: 0,
+        removedExpired: 0,
+        diagnostics: [],
         message: "El destinatario aún no tiene dispositivos suscritos."
       });
     }
 
-    // 5. Preparar el contenido de la notificación.
+    // 5. Preparar la notificación.
     const payload = JSON.stringify({
       title: String(input.senderName || "Nuestras Rolitas").slice(0, 60),
       body: String(input.text || "Te ha enviado un mensaje.").slice(0, 180),
@@ -174,12 +233,9 @@ export async function handler(event) {
       }
     });
 
-    // 6. Enviar la notificación a cada dispositivo.
-    let sent = 0;
-    let failed = 0;
+    // 6. Enviar individualmente y conservar el resultado de cada dispositivo.
     const expiredRefs = [];
-
-    const results = await Promise.allSettled(
+    const sendResults = await Promise.allSettled(
       devicesSnapshot.docs.map(async item => {
         const subscription = item.data()?.subscription;
 
@@ -188,76 +244,120 @@ export async function handler(event) {
           !subscription?.keys?.p256dh ||
           !subscription?.keys?.auth
         ) {
-          failed++;
-          console.warn(
-            "[send-push] Suscripción incompleta en dispositivo:",
-            item.id
-          );
-          return;
+          return {
+            deviceId: item.id,
+            ok: false,
+            statusCode: 0,
+            category: "incomplete_subscription",
+            message: "La suscripción no contiene endpoint, p256dh y auth."
+          };
         }
 
         try {
-          await webpush.sendNotification(
+          const pushResponse = await webpush.sendNotification(
             subscription,
             payload,
-            { TTL: 3600 }
+            { TTL: PUSH_TTL_SECONDS }
           );
 
-          sent++;
-        } catch (error) {
-          failed++;
-
-          const status = Number(error?.statusCode || 0);
-
-          console.error("[send-push] Error Web Push:", {
+          return {
             deviceId: item.id,
-            statusCode: status,
-            message: error?.message || String(error)
-          });
+            ok: true,
+            statusCode: Number(pushResponse?.statusCode || 201),
+            category: "accepted_by_push_service",
+            message: "El servicio Push aceptó la notificación."
+          };
+        } catch (error) {
+          const info = getErrorInfo(error);
+          const statusCode = info.statusCode;
 
-          if (status === 404 || status === 410) {
+          if (statusCode === 404 || statusCode === 410) {
             expiredRefs.push(item.ref);
           }
+
+          return {
+            deviceId: item.id,
+            ok: false,
+            statusCode,
+            category: classifyFailure(statusCode, error),
+            errorName: info.name,
+            errorCode: info.code,
+            message: info.message
+          };
         }
       })
     );
 
-    results.forEach((result, index) => {
-      if (result.status === "rejected") {
-        failed++;
-
-        console.error(
-          "[send-push] Fallo inesperado en dispositivo:",
-          {
-            deviceId: devicesSnapshot.docs[index]?.id,
-            error: getErrorInfo(result.reason)
-          }
-        );
+    // Promise.allSettled también captura fallos inesperados fuera del try/catch.
+    const diagnostics = sendResults.map((result, index) => {
+      if (result.status === "fulfilled") {
+        return result.value;
       }
+
+      const info = getErrorInfo(result.reason);
+
+      return {
+        deviceId: devicesSnapshot.docs[index]?.id || "unknown",
+        ok: false,
+        statusCode: info.statusCode,
+        category: classifyFailure(info.statusCode, result.reason),
+        errorName: info.name,
+        errorCode: info.code,
+        message: info.message
+      };
     });
 
-    // 7. Eliminar suscripciones vencidas (404/410).
+    const sent = diagnostics.filter(item => item.ok).length;
+    const failed = diagnostics.length - sent;
+
+    // 7. Eliminar únicamente suscripciones vencidas (404/410).
+    const uniqueExpiredRefs = [
+      ...new Map(expiredRefs.map(ref => [ref.path, ref])).values()
+    ];
+
     const cleanupResults = await Promise.allSettled(
-      expiredRefs.map(ref => ref.delete())
+      uniqueExpiredRefs.map(ref => ref.delete())
     );
 
-    cleanupResults.forEach(result => {
-      if (result.status === "rejected") {
-        console.error(
-          "[send-push] No se pudo eliminar una suscripción vencida:",
-          getErrorInfo(result.reason)
-        );
-      }
+    const removedExpired = cleanupResults.filter(
+      result => result.status === "fulfilled"
+    ).length;
+
+    const cleanupFailed = cleanupResults.length - removedExpired;
+
+    if (cleanupFailed > 0) {
+      cleanupResults.forEach((result, index) => {
+        if (result.status === "rejected") {
+          console.error("[send-push] Error eliminando suscripción vencida:", {
+            error: getErrorInfo(result.reason)
+          });
+        }
+      });
+    }
+
+    console.info("[send-push] Resultado:", {
+      recipientUid,
+      messageId,
+      sent,
+      failed,
+      removedExpired,
+      cleanupFailed,
+      diagnostics
     });
 
+    // 8. Respuesta para el cliente autenticado.
     return response(200, {
       sent,
       failed,
-      removedExpired: expiredRefs.length
+      removedExpired,
+      cleanupFailed,
+      ttlSeconds: PUSH_TTL_SECONDS,
+      deliveryNote:
+        "sent significa aceptada por el servicio Push; no confirma que el dispositivo la haya mostrado.",
+      diagnostics
     });
 
   } catch (error) {
-    // El detalle técnico queda en los logs de Netlify, no en el navegador.
     console.error(
       "[send-push] ERROR INTERNO:",
       getErrorInfo(error)
